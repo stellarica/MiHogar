@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
+import androidx.room.Database
 
 @Entity(tableName = "homes")
 data class HomeEntity(
@@ -37,6 +38,7 @@ interface MiHogarDao {
     suspend fun getSectors(homeId: String): List<SectorEntity>
 }
 
+@Database(entities = [HomeEntity::class, SectorEntity::class], version = 3)
 abstract class MiHogarDatabase : RoomDatabase() {
     abstract fun dao(): MiHogarDao
 }

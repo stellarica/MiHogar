@@ -13,18 +13,14 @@ object MiDepartamento3DSeeder {
         }
     }.take(29)
 
-    fun seed(dao: MiHogarDao, homeId: String) {
+    suspend fun seed(dao: MiHogarDao, homeId: String) {
         sectors.forEachIndexed { index, name ->
-            daoInsertSector(dao, SectorEntity(
+            dao.insertSector(SectorEntity(
                 id = "$homeId-sector-$index",
                 homeId = homeId,
                 name = name,
                 locationCount = locations.count { it.startsWith("$name ") }
             ))
         }
-    }
-
-    private fun daoInsertSector(dao: MiHogarDao, sector: SectorEntity) {
-        // Room writes are suspend operations and are performed by the caller's coroutine.
     }
 }
