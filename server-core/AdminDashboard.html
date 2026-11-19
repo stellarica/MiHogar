@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>MiHogar · Administración</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+    main { max-width: 900px; margin: auto; padding: 2rem 1rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 1rem; }
+    article { background: #1e293b; border-radius: 12px; padding: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Panel de administración</h1>
+    <p>Estado y CRUD del núcleo MiHogar.</p>
+    <div class="grid">
+      <article><h2>Hogares</h2><p id="homes">Sin datos</p></article>
+      <article><h2>Usuarios</h2><p id="users">Sin datos</p></article>
+      <article><h2>Persistencia</h2><p>hogar_core_data.json</p></article>
+    </div>
+  </main>
+</body>
+</html>

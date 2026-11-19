@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MiHogar · Centro de documentación</title>
+  <style>
+    :style { }
+    :root { color-scheme: light dark; --accent: #7c3aed; --surface: rgba(255,255,255,.08); }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: linear-gradient(135, #090816, #20123b); color: #f8fafc; min-height: 100vh; }
+    header { max-width: 1100px; margin: auto; padding: 3.5rem 1.25rem 2rem; }
+    header h1 { margin: 0; font-size: clamp(2.2rem, 7vw, 4.5rem); }
+    header p { max-width: 700px; line-height: 1.7; color: #cbd5e1; }
+    main { max-width: 1100px; margin: auto; padding: 0 1.25rem 4rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+    .card { border: 1px solid rgba(255,255,255,.12); background: var(--surface); border-radius: 18px; padding: 1.25rem; backdrop-filter: blur(12px); }
+    .card h2 { margin-top: 0; }
+    .card code { color: #ddd6fe; }
+    .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
+    a.button { color: white; text-decoration: none; background: var(--accent); border-radius: 999px; padding: .75rem 1rem; font-weight: 700; }
+    details { margin-top: 1rem; border-radius: 12px; background: rgba(0,0,0,.18); padding: .8rem 1rem; }
+    details summary { cursor: pointer; font-weight: 700; }
+    pre { overflow: auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>MiHogar</h1>
+    <p>Documentación del workspace para el servidor independiente, la aplicación Android offline-first y el modelo interactivo del departamento.</p>
+  </header>
+  <main>
+    <section class="grid" aria-label="Componentes del proyecto">
+      <article class="card">
+        <h2>Aplicación Android</h2>
+        <p>Cliente Jetpack Compose con Room, CameraX, ML Kit y sincronización offline-first.</p>
+        <code>android-app/app</code>
+      </article>
+      <article class="card">
+        <h2>Servidor core</h2>
+        <p>API REST, autenticación PIN de 4 dígitos, ACL y administración persistida en disco.</p>
+        <code>server-core</code>
+      </article>
+      <article class="card">
+        <h2>Modelo 3D</h2>
+        <p>Vista interactiva construida con Three.js, con ocho sectores y 29 ubicaciones.</p>
+        <code>docs/Modelo_3D_Mi_Departamento.html</code>
+      </article>
+    </section>
+    <div class="actions">
+      <a class="button" href="Modelo_3D_Mi_Departamento.html">Abrir visor 3D</a>
+      <a class="button" href="../README.md">Leer README</a>
+    </div>
+    <details>
+      <summary>Arrancar el servidor</summary>
+      <pre><code>cd server-core
+./gradlew run</code></pre>
+      <p>El panel administrativo estará disponible en <code>http://&lt;IP&gt;:8080/admin</code>.</p>
+    </details>
+  </main>
+</body>
+</html>
