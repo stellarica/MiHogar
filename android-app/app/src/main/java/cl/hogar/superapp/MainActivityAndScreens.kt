@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CameraAlt
@@ -1243,7 +1245,12 @@ fun ServerSyncAndPlaceholdersScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -1294,7 +1301,6 @@ fun ServerSyncAndPlaceholdersScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Actualización OTA desde HogarCoreServer", fontWeight = FontWeight.Bold)
-                Text(otaStatusText, style = MaterialTheme.typography.bodySmall)
 
                 OutlinedButton(
                     enabled = !isOtaBusy,
@@ -1346,8 +1352,11 @@ fun ServerSyncAndPlaceholdersScreen(
                         Text("Descargar e Instalar v${info.versionName}")
                     }
                 }
+
+                Text(otaStatusText, style = MaterialTheme.typography.bodySmall)
             }
         }
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
