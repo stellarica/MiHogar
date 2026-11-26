@@ -2,6 +2,7 @@ package cl.hogar.superapp.data.ocr_and_sync
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
@@ -11,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import cl.hogar.superapp.data.local.HogarDao
 import cl.hogar.superapp.data.local.InventoryItemEntity
 import cl.hogar.superapp.data.local.PastPurchaseReceiptEntity
@@ -699,7 +701,12 @@ class SelfHostedApkUpdater(private val context: Context) {
         withContext(Dispatchers.IO) {
             val baseUrl = serverBaseUrl.trim().removeSuffix("/")
             try {
-                val req = Request.Builder().url("$baseUrl/api/v1/app/version").get().build()
+                val url = "$baseUrl/api/v1/app/version?t=${System.currentTimeMillis()}"
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("Cache-Control", "no-cache, no-store")
+                    .get()
+                    .build()
                 httpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext Result.success(null)
                     val info = json.decodeFromString<AppVersionInfo>(
@@ -713,53 +720,89 @@ class SelfHostedApkUpdater(private val context: Context) {
         }
 
     /**
-     * Descarga el APK desde tu servidor local y abre el instalador nativo de Android.
+     * Descarga el APK desde tu servidor local, valida su versionCode real y abre el instalador nativo.
      * Requiere FileProvider configurado en AndroidManifest.xml con authority "${applicationId}.provider".
      */
-    suspend fun downloadAndInstallApk(serverBaseUrl: String, apkPath: String = "/api/v1/app/latest.apk"): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            val baseUrl = serverBaseUrl.trim().removeSuffix("/")
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-                    val permIntent = Intent(
-                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    withContext(Dispatchers.Main) {
-                        context.startActivity(permIntent)
-                    }
+    @Suppress("DEPRECATION")
+    suspend fun downloadAndInstallApk(
+        serverBaseUrl: String,
+        apkPath: String = "/api/v1/app/latest.apk",
+        expectedVersionCode: Int = 0
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val baseUrl = serverBaseUrl.trim().removeSuffix("/")
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                withContext(Dispatchers.Main) {
+                    context.startActivity(permIntent)
+                }
+                return@withContext Result.failure(
+                    RuntimeException("Habilita 'Instalar apps desconocidas' para MiHogar y vuelve a tocar Actualizar.")
+                )
+            }
+
+            context.cacheDir.listFiles { _, name ->
+                name.startsWith("mihogar_update") && name.endsWith(".apk")
+            }?.forEach { it.delete() }
+
+            val now = System.currentTimeMillis()
+            val normalizedPath = if (apkPath.startsWith("/")) apkPath else "/$apkPath"
+            val separator = if (normalizedPath.contains("?")) "&" else "?"
+            val req = Request.Builder()
+                .url("$baseUrl$normalizedPath${separator}t=$now")
+                .addHeader("Cache-Control", "no-cache, no-store")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(RuntimeException("No se encontró APK en el servidor (HTTP ${resp.code})."))
+                }
+                val apkFile = File(context.cacheDir, "mihogar_update_v${expectedVersionCode}_$now.apk")
+                resp.body?.byteStream()?.use { input ->
+                    apkFile.outputStream().use { output -> input.copyTo(output) }
+                }
+
+                val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getPackageArchiveInfo(
+                        apkFile.absolutePath,
+                        PackageManager.PackageInfoFlags.of(0)
+                    )
+                } else {
+                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                } ?: run {
+                    apkFile.delete()
+                    return@withContext Result.failure(RuntimeException("El archivo APK descargado está incompleto o corrupto."))
+                }
+
+                val downloadedCode = PackageInfoCompat.getLongVersionCode(archiveInfo).toInt()
+                val downloadedName = archiveInfo.versionName ?: "?"
+                if (expectedVersionCode > 0 && downloadedCode < expectedVersionCode) {
+                    apkFile.delete()
                     return@withContext Result.failure(
-                        RuntimeException("Habilita 'Instalar apps desconocidas' para MiHogar y vuelve a tocar Actualizar.")
+                        RuntimeException("El servidor entregó un APK antiguo: v$downloadedName (código $downloadedCode).")
                     )
                 }
 
-                val normalizedPath = if (apkPath.startsWith("/")) apkPath else "/$apkPath"
-                val req = Request.Builder().url("$baseUrl$normalizedPath").get().build()
-                httpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        return@withContext Result.failure(RuntimeException("No se encontró APK en el servidor (HTTP ${resp.code})."))
-                    }
-                    val apkFile = File(context.cacheDir, "mihogar_update.apk")
-                    resp.body?.byteStream()?.use { input ->
-                        apkFile.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    val contentUri = FileProvider.getUriForFile(
-                        context,
-                        "${context.packageName}.provider",
-                        apkFile
-                    )
-                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(contentUri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    withContext(Dispatchers.Main) {
-                        context.startActivity(installIntent)
-                    }
-                    Result.success(Unit)
+                val contentUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.provider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
-            } catch (e: Exception) {
-                Result.failure(RuntimeException("Error descargando actualización: ${e.localizedMessage}"))
+                withContext(Dispatchers.Main) {
+                    context.startActivity(installIntent)
+                }
+                Result.success("Instalador abierto para APK verificado v$downloadedName (código $downloadedCode). Confirma 'Actualizar' en Android.")
             }
+        } catch (e: Exception) {
+            Result.failure(RuntimeException("Error descargando actualización: ${e.localizedMessage}"))
         }
+    }
 }

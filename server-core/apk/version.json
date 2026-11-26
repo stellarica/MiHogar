@@ -1,6 +1,6 @@
 {
-  "versionCode": 7,
-  "versionName": "4.2.4",
-  "changelog": "Corrección OCR PDF ($ group reference y 8X75C), filtro de Gastos a últimas 4 semanas y editor completo de boletas y fechas en /admin",
-  "apkPath": "/api/v1/app/latest.apk"
+  "versionCode": 8,
+  "versionName": "4.2.5",
+  "changelog": "Actualizador OTA reforzado (anti-caché, verificación versionCode e instalador limpio), corrección OCR PDF, Gastos últimas 4 semanas y editor de boletas en /admin",
+  "apkPath": "/api/v1/app/latest.apk?v=4.2.5-8"
 }

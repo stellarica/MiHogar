@@ -43,6 +43,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,9 +57,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import cl.hogar.superapp.data.local.AppDatabase
 import cl.hogar.superapp.data.local.HogarDao
 import cl.hogar.superapp.data.local.HomeEntity
@@ -1210,15 +1214,34 @@ fun ServerSyncAndPlaceholdersScreen(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    val (currentVersionCode, currentVersionName) = remember(context) {
+    fun readInstalledVersion(): Pair<Int, String> {
         val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-        PackageInfoCompat.getLongVersionCode(pInfo).toInt() to (pInfo.versionName ?: "1.0")
+        return PackageInfoCompat.getLongVersionCode(pInfo).toInt() to (pInfo.versionName ?: "1.0")
     }
+
+    var currentVersionCode by remember { mutableIntStateOf(readInstalledVersion().first) }
+    var currentVersionName by remember { mutableStateOf(readInstalledVersion().second) }
     var availableUpdate by remember { mutableStateOf<AppVersionInfo?>(null) }
     var otaStatusText by remember { mutableStateOf("Versión instalada: v$currentVersionName (código $currentVersionCode)") }
     var isOtaBusy by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val (code, name) = readInstalledVersion()
+                currentVersionCode = code
+                currentVersionName = name
+                if (!isOtaBusy && availableUpdate == null) {
+                    otaStatusText = "Versión instalada: v$name (código $code)"
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -1307,10 +1330,10 @@ fun ServerSyncAndPlaceholdersScreen(
                             isOtaBusy = true
                             otaStatusText = "Descargando APK v${info.versionName}..."
                             scope.launch {
-                                val res = apkUpdater.downloadAndInstallApk(manualServerUrl, info.apkPath)
+                                val res = apkUpdater.downloadAndInstallApk(manualServerUrl, info.apkPath, info.versionCode)
                                 isOtaBusy = false
-                                res.onSuccess {
-                                    otaStatusText = "Instalador abierto. Confirma la actualización en Android."
+                                res.onSuccess { msg ->
+                                    otaStatusText = msg
                                 }.onFailure { err ->
                                     val msg = err.message ?: "Error instalando APK."
                                     otaStatusText = msg
