@@ -65,6 +65,7 @@ import cl.hogar.superapp.data.local.StorageLocationEntity
 import cl.hogar.superapp.data.local.VisibilityMode
 import cl.hogar.superapp.data.ocr_and_sync.ParsedLiderReceiptItem
 import cl.hogar.superapp.data.ocr_and_sync.PdfReceiptOcrImporter
+import cl.hogar.superapp.data.ocr_and_sync.ReceiptVisionTextReconstructor
 import cl.hogar.superapp.displayNameFor
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -174,7 +175,12 @@ fun FixedLiveCameraScanner(
                                 recognizer.process(image)
                                     .addOnSuccessListener { visionText ->
                                         isCapturing = false
-                                        onScanResultText(scanMode, visionText.text, uri)
+                                        val text = if (scanMode == "BOLETA") {
+                                            ReceiptVisionTextReconstructor.reconstructLines(visionText)
+                                        } else {
+                                            visionText.text
+                                        }
+                                        onScanResultText(scanMode, text, uri)
                                     }
                                     .addOnFailureListener { isCapturing = false }
                             }
@@ -298,6 +304,13 @@ fun PdfReceiptImportAndReviewPanel(
                                 TextButton(onClick = { editableItems.removeAt(idx) }) {
                                     Text("Quitar")
                                 }
+                            }
+                            if (item.discountClp > 0) {
+                                Text(
+                                    text = "Descuento RF: -\$${item.discountClp}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }

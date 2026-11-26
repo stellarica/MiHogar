@@ -46,6 +46,7 @@ import cl.hogar.superapp.data.local.SectorEntity
 import cl.hogar.superapp.data.local.StorageLocationEntity
 import cl.hogar.superapp.data.local.SyncState
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +62,201 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+// =========================================================================
+// 0. RECONSTRUCTOR GEOMÉTRICO DE FILAS PARA BOLETAS INCLINADAS / CURVADAS
+// =========================================================================
+
+data class OcrTextSegment(
+    val text: String,
+    val cx: Float,
+    val cy: Float,
+    val width: Float,
+    val trueHeight: Float,
+    val angleRad: Float
+)
+
+object ReceiptGeometryRowReconstructor {
+
+    fun estimateSkewDegrees(segments: List<OcrTextSegment>): Float {
+        if (segments.isEmpty()) return 0f
+        val medianH = median(segments.map { it.trueHeight.coerceAtLeast(6f) })
+        val maxAngleRad = (40.0 * PI / 180.0).toFloat()
+        val wideAngles = segments
+            .filter { it.width >= medianH * 2.2f && abs(it.angleRad) <= maxAngleRad }
+            .sortedBy { it.angleRad }
+
+        if (wideAngles.isEmpty()) return 0f
+        // Mediana ponderada por ancho para ignorar fragmentos cortos o ruidosos
+        val totalWeight = wideAngles.sumOf { it.width.toDouble() }
+        var acc = 0.0
+        var chosenRad = wideAngles[wideAngles.size / 2].angleRad
+        for (seg in wideAngles) {
+            acc += seg.width
+            if (acc >= totalWeight * 0.5) {
+                chosenRad = seg.angleRad
+                break
+            }
+        }
+        return (chosenRad * 180.0 / PI).toFloat()
+    }
+
+    fun reconstructLines(segments: List<OcrTextSegment>): String {
+        val clean = segments.filter { it.text.isNotBlank() }
+        if (clean.isEmpty()) return ""
+
+        val medianH = median(clean.map { it.trueHeight.coerceAtLeast(6f) })
+        val globalRad = (estimateSkewDegrees(clean) * PI / 180.0).toFloat()
+        val cosG = cos(globalRad)
+        val sinG = sin(globalRad)
+        val refX = clean.map { it.cx.toDouble() }.average().toFloat()
+        val refY = clean.map { it.cy.toDouble() }.average().toFloat()
+
+        fun globalX(s: OcrTextSegment): Float = (s.cx - refX) * cosG + (s.cy - refY) * sinG
+        fun globalY(s: OcrTextSegment): Float = -(s.cx - refX) * sinG + (s.cy - refY) * cosG
+
+        val sorted = clean.sortedBy { globalY(it) }
+        val maxAngleRad = (40.0 * PI / 180.0).toFloat()
+        val wideSegments = sorted.filter { it.width >= medianH * 2.2f && abs(it.angleRad) <= maxAngleRad }
+
+        data class RowCluster(
+            val items: MutableList<OcrTextSegment>,
+            var avgGlobalY: Float,
+            val localAngleRad: Float
+        )
+
+        fun localAngleNear(gy: Float): Float {
+            val neighbors = wideSegments.filter { abs(globalY(it) - gy) <= medianH * 8f }
+            return if (neighbors.size >= 2) {
+                median(neighbors.map { it.angleRad })
+            } else {
+                globalRad
+            }
+        }
+
+        val rows = mutableListOf<RowCluster>()
+        val yTolerance = medianH * 0.52f
+
+        for (seg in sorted) {
+            val segGy = globalY(seg)
+            val segGx = globalX(seg)
+            val segStart = segGx - seg.width * 0.5f
+            val segEnd = segGx + seg.width * 0.5f
+
+            var bestRow: RowCluster? = null
+            var bestDist = Float.MAX_VALUE
+
+            // Revisar las filas recientes para soportar papel ligeramente curvado sin invertir columnas
+            val candidateRows = rows.asReversed().take(8)
+            for (row in candidateRows) {
+                if (abs(segGy - row.avgGlobalY) > medianH * 3.0f) continue
+
+                val cosL = cos(row.localAngleRad)
+                val sinL = sin(row.localAngleRad)
+                val rowLocalY = row.items.map { -(it.cx - refX) * sinL + (it.cy - refY) * cosL }.average().toFloat()
+                val segLocalY = -(seg.cx - refX) * sinL + (seg.cy - refY) * cosL
+                val dist = abs(segLocalY - rowLocalY)
+                if (dist > yTolerance) continue
+
+                // Restricción de no-solapamiento horizontal: dos líneas apiladas verticalmente jamás se fusionan
+                val overlapsHorizontally = row.items.any { existing ->
+                    val exGx = globalX(existing)
+                    val exStart = exGx - existing.width * 0.5f
+                    val exEnd = exGx + existing.width * 0.5f
+                    val overlap = min(segEnd, exEnd) - max(segStart, exStart)
+                    val minW = min(seg.width, existing.width).coerceAtLeast(1f)
+                    overlap > minW * 0.25f
+                }
+                if (!overlapsHorizontally && dist < bestDist) {
+                    bestDist = dist
+                    bestRow = row
+                }
+            }
+
+            if (bestRow != null) {
+                bestRow.items.add(seg)
+                bestRow.avgGlobalY = bestRow.items.map { globalY(it) }.average().toFloat()
+            } else {
+                rows.add(RowCluster(mutableListOf(seg), segGy, localAngleNear(segGy)))
+            }
+        }
+
+        return rows
+            .sortedBy { it.avgGlobalY }
+            .joinToString("\n") { row ->
+                row.items.sortedBy { globalX(it) }.joinToString(" ") { it.text.trim() }
+            }
+    }
+
+    private fun median(values: List<Float>): Float {
+        if (values.isEmpty()) return 0f
+        val s = values.sorted()
+        val mid = s.size / 2
+        return if (s.size % 2 == 1) s[mid] else (s[mid - 1] + s[mid]) * 0.5f
+    }
+}
+
+object ReceiptVisionTextReconstructor {
+    fun toSegments(visionText: Text): List<OcrTextSegment> {
+        return visionText.textBlocks
+            .flatMap { it.lines }
+            .filter { it.text.isNotBlank() }
+            .mapNotNull { line ->
+                val corners = line.cornerPoints
+                if (corners != null && corners.size >= 4) {
+                    val p0 = corners[0]
+                    val p1 = corners[1]
+                    val p2 = corners[2]
+                    val p3 = corners[3]
+                    val cx = (p0.x + p1.x + p2.x + p3.x) / 4f
+                    val cy = (p0.y + p1.y + p2.y + p3.y) / 4f
+                    val wTop = hypot((p1.x - p0.x).toDouble(), (p1.y - p0.y).toDouble()).toFloat()
+                    val wBot = hypot((p2.x - p3.x).toDouble(), (p2.y - p3.y).toDouble()).toFloat()
+                    val hLeft = hypot((p3.x - p0.x).toDouble(), (p3.y - p0.y).toDouble()).toFloat()
+                    val hRight = hypot((p2.x - p1.x).toDouble(), (p2.y - p1.y).toDouble()).toFloat()
+                    val angleRad = atan2(
+                        ((p1.y - p0.y) + (p2.y - p3.y)).toDouble(),
+                        ((p1.x - p0.x) + (p2.x - p3.x)).toDouble()
+                    ).toFloat()
+                    OcrTextSegment(
+                        text = line.text,
+                        cx = cx,
+                        cy = cy,
+                        width = max(wTop, wBot).coerceAtLeast(1f),
+                        trueHeight = ((hLeft + hRight) * 0.5f).coerceAtLeast(6f),
+                        angleRad = angleRad
+                    )
+                } else {
+                    val box = line.boundingBox ?: return@mapNotNull null
+                    OcrTextSegment(
+                        text = line.text,
+                        cx = box.exactCenterX(),
+                        cy = box.exactCenterY(),
+                        width = box.width().toFloat().coerceAtLeast(1f),
+                        trueHeight = box.height().toFloat().coerceAtLeast(6f),
+                        angleRad = 0f
+                    )
+                }
+            }
+    }
+
+    fun estimateSkewDegrees(visionText: Text): Float =
+        ReceiptGeometryRowReconstructor.estimateSkewDegrees(toSegments(visionText))
+
+    fun reconstructLines(visionText: Text): String {
+        val segments = toSegments(visionText)
+        return if (segments.isEmpty()) visionText.text
+        else ReceiptGeometryRowReconstructor.reconstructLines(segments)
+    }
+}
 
 // =========================================================================
 // 1. PARSER CALIBRADO PARA BOLETAS REALES DE LIDER (SII CHILE)
@@ -89,87 +285,259 @@ data class ParsedLiderReceipt(
 object LiderReceiptOcrParser {
 
     // Patrón 1: Ítem unitario -> "7801220003283 PAPA GAJOS $ 2.290"
-    private val singleItemRegex = Regex("""^(\d{8,13})\s+(.+?)\s*\$?\s*(\d{1,3}(?:\.\d{3})*)$""")
+    private val singleItemRegex = Regex("""^(\d{8,14})\s+(.+?)\s*\$?\s*(\d{1,3}(?:\.\d{3})*|\d{3,6})\s*$""")
 
     // Patrón 2a: Línea de código previa -> "CODIGO: 7802910007345"
-    private val codeLineRegex = Regex("""^CODIGO:\s*(\d{8,13})""", RegexOption.IGNORE_CASE)
+    private val codeLineRegex = Regex("""^C[O0]DIG[O0]\s*[:;.]?\s*([\d\s]{8,17})\b""", RegexOption.IGNORE_CASE)
 
     // Patrón 2b: Línea con multiplicador -> "8X750 YOG PROTEIN ARANDA$ 6.000" o "3X1.090 ARROZ CHAUFAN $ 3.270"
-    private val multiItemRegex = Regex("""^(\d+)\s*[xX]\s*(\d{1,3}(?:\.\d{3})*)\s+(.+?)\s*\$?\s*(\d{1,3}(?:\.\d{3})*)$""")
+    private val multiItemRegex = Regex("""^(\d{1,3})\s*[xX*]\s*(\d{1,3}(?:\.\d{3})*|\d{2,5})\s+(.+)$""")
+    private val standaloneMultiRegex = Regex("""^(\d{1,3})\s*[xX*]\s*(\d{1,3}(?:\.\d{3})*|\d{2,5})\s*$""")
+    private val droppedXMultiRegex = Regex("""^(\d{3,6})\s+([A-Za-z].+?)\s*\$?\s*(\d{1,3}(?:\.\d{3})*|\d{3,6})\s*$""")
 
     // Patrón 3: Descuentos -> "RF Precio Antes Ahora -1.000", "RF LLeve N x $ -370", "RF CANJE PESOS MCL -3.567"
-    private val discountRegex = Regex("""^RF\s+(.+?)\s+(-\d{1,3}(?:\.\d{3})*)$""", RegexOption.IGNORE_CASE)
+    private val discountRegex = Regex("""^RF\s+(.+?)\s+[-–~]\s*(\d{1,3}(?:\.\d{3})*|\d{2,6})\s*$""", RegexOption.IGNORE_CASE)
+    private val discountLabelOnlyRegex = Regex("""^RF\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val negativeOnlyRegex = Regex("""^[-–~]\s*(\d{1,3}(?:\.\d{3})*|\d{2,6})\s*$""")
 
-    private val folioRegex = Regex("""Bol\.\s*Electronica:\s*(\d+)""", RegexOption.IGNORE_CASE)
-    private val dateRegex = Regex("""Fecha:\s*(\d{2}/\d{2}/\d{4})""", RegexOption.IGNORE_CASE)
-    private val branchRegex = Regex("""SUC:\s*(.+)""", RegexOption.IGNORE_CASE)
-    private val totalRegex = Regex("""^TOTAL\s*\$?\s*(\d{1,3}(?:\.\d{3})*)$""", RegexOption.IGNORE_CASE)
-    private val genericItemRegex = Regex("""^(.{3,}?)\s+\$\s*(\d{1,3}(?:\.\d{3})+|\d{3,6})$""")
+    private val folioRegex = Regex("""(?:[B38]ol(?:eta)?\.?\s*)?Electr[oó0]nica\s*[:;.]?\s*(\d{6,16})""", RegexOption.IGNORE_CASE)
+    private val dateRegex = Regex("""Fecha\s*[:;.]?\s*(\d{2}/\d{2}/\d{4})""", RegexOption.IGNORE_CASE)
+    private val branchRegex = Regex("""SUC\s*[:;.]?\s*(.+)""", RegexOption.IGNORE_CASE)
+    private val totalRegex = Regex("""^TOTAL\s*\$?\s*(\d{1,3}(?:\.\d{3})*)\s*$""", RegexOption.IGNORE_CASE)
+    private val footerStartRegex = Regex(
+        """^(?:SUBTOTAL\b|TOTAL\s+(?:AFECTO|EXENTO|IVA|ACUMULADO|NUMERO)\b|TOTAL\s*\$?\s*\d|\*{2,}\s*M[I1L]\s*CLUB|COMPROBANTE\s+DE\s+VENTA)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val genericItemRegex = Regex("""^(.{3,}?)\s+\$\s*(\d{1,3}(?:\.\d{3})+|\d{3,6})\s*$""")
+    private val trailingDollarPriceRegex = Regex("""\s*\$\s*(\d{1,3}(?:\.\d{3})*|\d{2,6})\s*$""")
+    private val trailingPlainPriceRegex = Regex("""\s+(\d{1,3}(?:\.\d{3})+|\d{3,6})\s*$""")
+    private val leadingSpacedEanRegex = Regex("""^(\d[\d\s]{7,16}\d)(?=\s+[A-Za-z])""")
+    private val splitThousandsAfterDollarRegex = Regex("""(\$\s*\d{1,2})\s+(\d{3})\b""")
+    private val lMistakenAsOneRegex = Regex("""(?<![A-Za-z])[lI|]\.(\d{3})\b""")
+
     private val summaryKeywords = listOf(
         "TOTAL", "SUBTOTAL", "NETO", "IVA", "EXENTO", "VUELTO",
-        "EFECTIVO", "TARJETA", "DEBITO", "CREDITO", "CAMBIO", "AHORRO", "DESCUENTO"
+        "EFECTIVO", "TARJETA", "DEBITO", "CREDITO", "CAMBIO", "AHORRO",
+        "DESCUENTO", "MI CLUB", "ML CLUB", "ACUMULADO", "CLIENTE", "RUT", "CAJA", "FOLIO"
     )
 
+    private fun normalizeOcrLine(raw: String): String {
+        var s = raw.trim().replace(Regex("""\s+"""), " ")
+        if (s.isBlank()) return ""
+        s = s.replace(Regex("""[¢§](?=\s*[-–\d])"""), "$")
+        s = s.replace(Regex("""\$[:;.]\s*"""), "$ ")
+        s = s.replace(lMistakenAsOneRegex, "1.$1")
+        s = s.replace(splitThousandsAfterDollarRegex, "$1.$2")
+        val spacedEan = leadingSpacedEanRegex.find(s)
+        if (spacedEan != null) {
+            val digits = spacedEan.groupValues[1].filter { it.isDigit() }
+            if (digits.length in 8..14) {
+                s = digits + s.substring(spacedEan.range.last + 1)
+            }
+        }
+        return s.trim()
+    }
+
+    private fun cleanItemDescription(raw: String): String {
+        return raw.trim()
+            .trimEnd('$', '%', ':', ';', '"', '\'')
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+    }
+
+    private fun splitMultiTail(rest: String, expectedSubtotal: Int): Pair<String, Int> {
+        val dollarMatch = trailingDollarPriceRegex.find(rest)
+        if (dollarMatch != null) {
+            val desc = cleanItemDescription(rest.substring(0, dollarMatch.range.first))
+            val parsedSub = parseClp(dollarMatch.groupValues[1])
+            return desc to parsedSub
+        }
+        val plainMatch = trailingPlainPriceRegex.find(rest)
+        if (plainMatch != null) {
+            val parsedSub = parseClp(plainMatch.groupValues[1])
+            if (expectedSubtotal <= 0 || parsedSub == expectedSubtotal) {
+                val desc = cleanItemDescription(rest.substring(0, plainMatch.range.first))
+                return desc to parsedSub
+            }
+        }
+        return cleanItemDescription(rest) to expectedSubtotal
+    }
+
     fun parse(rawOcrText: String): ParsedLiderReceipt {
-        val lines = rawOcrText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        val lines = rawOcrText.lines().map { normalizeOcrLine(it) }.filter { it.isNotBlank() }
         var branch = ""
         var folio = ""
         var dateText = ""
         var detectedTotal = 0
         var globalDiscount = 0
         var pendingEanFromCodigo: String? = null
+        var pendingMultiplier: Pair<Int, Int>? = null
+        var pendingDiscountLabel: String? = null
+        var inFooterSection = false
 
         val items = mutableListOf<ParsedLiderReceiptItem>()
 
         for (line in lines) {
-            val branchMatch = branchRegex.find(line)
-            if (branchMatch != null) {
-                branch = branchMatch.groupValues[1].trim()
+            if (branch.isEmpty()) {
+                val branchMatch = branchRegex.find(line)
+                if (branchMatch != null) {
+                    branch = branchMatch.groupValues[1].trim()
+                    continue
+                }
+            }
+            if (folio.isEmpty()) {
+                val folioMatch = folioRegex.find(line)
+                if (folioMatch != null) {
+                    folio = folioMatch.groupValues[1].trim()
+                    continue
+                }
+            }
+            if (dateText.isEmpty()) {
+                val dateMatch = dateRegex.find(line)
+                if (dateMatch != null) {
+                    dateText = dateMatch.groupValues[1].trim()
+                    continue
+                }
+            }
+
+            val totalMatch = totalRegex.find(line)
+            if (totalMatch != null) {
+                val t = parseClp(totalMatch.groupValues[1])
+                if (detectedTotal == 0 && t > 0) detectedTotal = t
+                inFooterSection = true
                 continue
             }
-            val folioMatch = folioRegex.find(line)
-            if (folioMatch != null) {
-                folio = folioMatch.groupValues[1].trim()
+
+            if (footerStartRegex.containsMatchIn(line)) {
+                inFooterSection = true
                 continue
             }
-            val dateMatch = dateRegex.find(line)
-            if (dateMatch != null) {
-                dateText = dateMatch.groupValues[1].trim()
+
+            if (inFooterSection) {
                 continue
+            }
+
+            // Si quedó una etiqueta RF sin monto negativo en la línea anterior
+            if (pendingDiscountLabel != null) {
+                val negOnly = negativeOnlyRegex.find(line)
+                if (negOnly != null) {
+                    val amountAbs = parseClp(negOnly.groupValues[1])
+                    if (pendingDiscountLabel.contains("CANJE", ignoreCase = true)) {
+                        globalDiscount += amountAbs
+                    } else if (items.isNotEmpty()) {
+                        val last = items.last()
+                        last.discountClp += amountAbs
+                        last.discountLabel = pendingDiscountLabel
+                    }
+                    pendingDiscountLabel = null
+                    continue
+                }
+                pendingDiscountLabel = null
+            }
+
+            // Si quedó un multiplicador solo en la línea anterior ("8X750")
+            if (pendingMultiplier != null) {
+                val (qty, unitPrice) = pendingMultiplier
+                pendingMultiplier = null
+                val (desc, parsedSub) = splitMultiTail(line, qty * unitPrice)
+                if (desc.count { it.isLetter() } >= 2) {
+                    val subtotal = if (qty > 0 && unitPrice > 0) qty * unitPrice else parsedSub
+                    items.add(
+                        ParsedLiderReceiptItem(
+                            barcodeEan = pendingEanFromCodigo,
+                            description = desc,
+                            quantity = qty,
+                            unitPriceClp = unitPrice,
+                            subtotalClp = subtotal
+                        )
+                    )
+                    pendingEanFromCodigo = null
+                    continue
+                }
             }
 
             // Línea "CODIGO: 780..."
             val codeMatch = codeLineRegex.find(line)
             if (codeMatch != null) {
-                pendingEanFromCodigo = codeMatch.groupValues[1]
-                continue
+                val digits = codeMatch.groupValues[1].filter { it.isDigit() }
+                if (digits.length in 8..14) {
+                    pendingEanFromCodigo = digits
+                    continue
+                }
             }
 
-            // Línea multiplicador "8X750 YOG PROTEIN ARANDA$ 6.000"
+            // Línea multiplicador sola ("8X750")
+            val standaloneMulti = standaloneMultiRegex.find(line)
+            if (standaloneMulti != null) {
+                val qty = standaloneMulti.groupValues[1].toIntOrNull() ?: 1
+                val unitPrice = parseClp(standaloneMulti.groupValues[2])
+                if (qty > 0 && unitPrice > 0) {
+                    pendingMultiplier = qty to unitPrice
+                    continue
+                }
+            }
+
+            // Línea multiplicador "8X750 YOG PROTEIN ARANDA$ 6.000" o sin subtotal legible
             val multiMatch = multiItemRegex.find(line)
             if (multiMatch != null) {
                 val qty = multiMatch.groupValues[1].toIntOrNull() ?: 1
                 val unitPrice = parseClp(multiMatch.groupValues[2])
-                val desc = multiMatch.groupValues[3].trim().removeSuffix("$").trim()
-                val subtotal = parseClp(multiMatch.groupValues[4])
-                items.add(
-                    ParsedLiderReceiptItem(
-                        barcodeEan = pendingEanFromCodigo,
-                        description = desc,
-                        quantity = qty,
-                        unitPriceClp = unitPrice,
-                        subtotalClp = subtotal
+                val rest = multiMatch.groupValues[3]
+                val expectedSub = qty * unitPrice
+                val (desc, parsedSub) = splitMultiTail(rest, expectedSub)
+                if (desc.count { it.isLetter() } >= 2 && unitPrice > 0) {
+                    val subtotal = if (expectedSub > 0) expectedSub else parsedSub
+                    items.add(
+                        ParsedLiderReceiptItem(
+                            barcodeEan = pendingEanFromCodigo,
+                            description = desc,
+                            quantity = qty,
+                            unitPriceClp = unitPrice,
+                            subtotalClp = subtotal
+                        )
                     )
-                )
-                pendingEanFromCodigo = null
-                continue
+                    pendingEanFromCodigo = null
+                    continue
+                }
+            }
+
+            // Caso OCR donde se perdió la 'X' tras "CODIGO: ..." (ej: "8750 YOG PROTEIN ARANDA$ 6.000")
+            if (pendingEanFromCodigo != null) {
+                val droppedX = droppedXMultiRegex.find(line)
+                if (droppedX != null) {
+                    val numStr = droppedX.groupValues[1]
+                    val desc = cleanItemDescription(droppedX.groupValues[2])
+                    val subtotal = parseClp(droppedX.groupValues[3])
+                    var splitResult: Pair<Int, Int>? = null
+                    for (splitIdx in 1..min(2, numStr.length - 1)) {
+                        val q = numStr.substring(0, splitIdx).toIntOrNull() ?: continue
+                        val u = numStr.substring(splitIdx).toIntOrNull() ?: continue
+                        if (q in 2..99 && u >= 50 && q * u == subtotal) {
+                            splitResult = q to u
+                            break
+                        }
+                    }
+                    if (splitResult != null && desc.count { it.isLetter() } >= 2) {
+                        items.add(
+                            ParsedLiderReceiptItem(
+                                barcodeEan = pendingEanFromCodigo,
+                                description = desc,
+                                quantity = splitResult.first,
+                                unitPriceClp = splitResult.second,
+                                subtotalClp = subtotal
+                            )
+                        )
+                        pendingEanFromCodigo = null
+                        continue
+                    }
+                }
             }
 
             // Línea descuento "RF Precio Antes Ahora -1.000" o "RF LLeve N x $ -370"
             val discMatch = discountRegex.find(line)
             if (discMatch != null) {
                 val label = discMatch.groupValues[1].trim()
-                val amountAbs = parseClp(discMatch.groupValues[2].removePrefix("-"))
+                val amountAbs = parseClp(discMatch.groupValues[2])
                 if (label.contains("CANJE", ignoreCase = true)) {
                     globalDiscount += amountAbs
                 } else if (items.isNotEmpty()) {
@@ -180,37 +548,39 @@ object LiderReceiptOcrParser {
                 continue
             }
 
+            val discLabelOnly = discountLabelOnlyRegex.find(line)
+            if (discLabelOnly != null) {
+                pendingDiscountLabel = discLabelOnly.groupValues[1].trim()
+                continue
+            }
+
             // Línea unitaria "7801220003283 PAPA GAJOS $ 2.290"
             val singleMatch = singleItemRegex.find(line)
             if (singleMatch != null) {
                 val ean = singleMatch.groupValues[1]
-                val desc = singleMatch.groupValues[2].trim().removeSuffix("$").trim()
+                val desc = cleanItemDescription(singleMatch.groupValues[2])
                 val price = parseClp(singleMatch.groupValues[3])
-                items.add(
-                    ParsedLiderReceiptItem(
-                        barcodeEan = ean,
-                        description = desc,
-                        quantity = 1,
-                        unitPriceClp = price,
-                        subtotalClp = price
+                if (desc.count { it.isLetter() } >= 2 && price > 0) {
+                    items.add(
+                        ParsedLiderReceiptItem(
+                            barcodeEan = ean,
+                            description = desc,
+                            quantity = 1,
+                            unitPriceClp = price,
+                            subtotalClp = price
+                        )
                     )
-                )
-                pendingEanFromCodigo = null
-                continue
-            }
-
-            val totalMatch = totalRegex.find(line)
-            if (totalMatch != null) {
-                detectedTotal = parseClp(totalMatch.groupValues[1])
-                continue
+                    pendingEanFromCodigo = null
+                    continue
+                }
             }
 
             // Fallback genérico para boletas PDF sin código EAN al inicio de la línea
             val genericMatch = genericItemRegex.find(line)
             if (genericMatch != null) {
-                val desc = genericMatch.groupValues[1].trim().removeSuffix("$").trim()
+                val desc = cleanItemDescription(genericMatch.groupValues[1])
                 val upper = desc.uppercase()
-                if (desc.any { it.isLetter() } && summaryKeywords.none { upper.contains(it) }) {
+                if (desc.count { it.isLetter() } >= 2 && summaryKeywords.none { upper.contains(it) }) {
                     val price = parseClp(genericMatch.groupValues[2])
                     if (price > 0) {
                         items.add(
@@ -415,7 +785,12 @@ fun LiveSupermarketCameraScanner(
                                 recognizer.process(inputImage)
                                     .addOnSuccessListener { visionText ->
                                         isCapturing = false
-                                        onScanResultText(scanMode, visionText.text, savedUri)
+                                        val text = if (scanMode == "BOLETA") {
+                                            ReceiptVisionTextReconstructor.reconstructLines(visionText)
+                                        } else {
+                                            visionText.text
+                                        }
+                                        onScanResultText(scanMode, text, savedUri)
                                     }
                                     .addOnFailureListener {
                                         isCapturing = false

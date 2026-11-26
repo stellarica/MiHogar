@@ -3,6 +3,9 @@ package cl.hogar.superapp.data.ocr_and_sync
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
@@ -36,6 +39,10 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // =========================================================================
 // 1. PERSISTENCIA DE AJUSTES AL CERRAR LA APP (URL SERVIDOR, USUARIO, HOGAR)
@@ -90,8 +97,8 @@ class PdfReceiptOcrImporter(private val context: Context) {
     private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
     /**
-     * Renderiza cada página de una boleta PDF a un Bitmap de alta resolución (2x),
-     * ejecuta ML Kit OCR offline reconstruyendo filas tabulares y aplica `LiderReceiptOcrParser`.
+     * Renderiza cada página de una boleta PDF manteniendo proporción exacta en alta resolución,
+     * detecta inclinación y endereza automáticamente (two-pass deskew) antes de reconstruir las filas.
      */
     suspend fun extractReceiptFromPdfUri(pdfUri: Uri): Result<ParsedLiderReceipt> = withContext(Dispatchers.IO) {
         try {
@@ -103,15 +110,39 @@ class PdfReceiptOcrImporter(private val context: Context) {
                 PdfRenderer(descriptor).use { renderer ->
                     for (pageIndex in 0 until renderer.pageCount) {
                         renderer.openPage(pageIndex).use { page ->
-                            val scale = 2
-                            val bitmap = Bitmap.createBitmap(
-                                (page.width * scale).coerceAtLeast(1000),
-                                (page.height * scale).coerceAtLeast(1400),
-                                Bitmap.Config.ARGB_8888
-                            )
+                            val pageW = page.width.coerceAtLeast(1)
+                            val pageH = page.height.coerceAtLeast(1)
+                            val targetScale = maxOf(3.0f, 1800f / pageW)
+                                .coerceAtMost(3600f / maxOf(pageW, pageH))
+                            val bmpW = (pageW * targetScale).roundToInt().coerceAtLeast(1)
+                            val bmpH = (pageH * targetScale).roundToInt().coerceAtLeast(1)
+
+                            val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                             bitmap.eraseColor(android.graphics.Color.WHITE)
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
-                            val pageText = recognizeBitmapText(bitmap)
+
+                            val pass1Vision = recognizeVisionText(bitmap)
+                            val pageText = if (pass1Vision != null) {
+                                val skewDeg = ReceiptVisionTextReconstructor.estimateSkewDegrees(pass1Vision)
+                                if (abs(skewDeg) >= 1.5f) {
+                                    val deskewed = rotateBitmapDeskew(bitmap, -skewDeg)
+                                    try {
+                                        val pass2Vision = recognizeVisionText(deskewed)
+                                        if (pass2Vision != null) {
+                                            ReceiptVisionTextReconstructor.reconstructLines(pass2Vision)
+                                        } else {
+                                            ReceiptVisionTextReconstructor.reconstructLines(pass1Vision)
+                                        }
+                                    } finally {
+                                        deskewed.recycle()
+                                    }
+                                } else {
+                                    ReceiptVisionTextReconstructor.reconstructLines(pass1Vision)
+                                }
+                            } else {
+                                ""
+                            }
+
                             fullTextBuilder.appendLine(pageText)
                             bitmap.recycle()
                         }
@@ -125,45 +156,29 @@ class PdfReceiptOcrImporter(private val context: Context) {
         }
     }
 
-    private suspend fun recognizeBitmapText(bitmap: Bitmap): String = suspendCancellableCoroutine { cont ->
+    private suspend fun recognizeVisionText(bitmap: Bitmap): Text? = suspendCancellableCoroutine { cont ->
         val image = InputImage.fromBitmap(bitmap, 0)
         recognizer.process(image)
-            .addOnSuccessListener { visionText -> cont.resume(reconstructRowAlignedText(visionText)) }
-            .addOnFailureListener { cont.resume("") }
+            .addOnSuccessListener { visionText -> cont.resume(visionText) }
+            .addOnFailureListener { cont.resume(null) }
     }
 
-    /**
-     * Reconstruye las líneas agrupando bloques de ML Kit por coordenada vertical (centerY)
-     * y ordenando de izquierda a derecha, para preservar "PRODUCTO $ PRECIO" en una misma fila.
-     */
-    private fun reconstructRowAlignedText(visionText: Text): String {
-        val linesWithBoxes = visionText.textBlocks
-            .flatMap { it.lines }
-            .filter { it.boundingBox != null && it.text.isNotBlank() }
-            .sortedBy { it.boundingBox!!.centerY() }
-
-        if (linesWithBoxes.isEmpty()) return visionText.text
-
-        val rows = mutableListOf<MutableList<Text.Line>>()
-        for (line in linesWithBoxes) {
-            val box = line.boundingBox!!
-            val centerY = box.centerY().toFloat()
-            val height = box.height().coerceAtLeast(12).toFloat()
-            val matchingRow = rows.lastOrNull()?.let { lastRow ->
-                val refBox = lastRow.first().boundingBox!!
-                val tolerance = maxOf(height, refBox.height().toFloat()) * 0.6f
-                if (abs(centerY - refBox.centerY()) <= tolerance) lastRow else null
-            }
-            if (matchingRow != null) {
-                matchingRow.add(line)
-            } else {
-                rows.add(mutableListOf(line))
-            }
+    private fun rotateBitmapDeskew(src: Bitmap, angleDeg: Float): Bitmap {
+        val rad = Math.toRadians(abs(angleDeg).toDouble())
+        val sinA = sin(rad)
+        val cosA = cos(rad)
+        val newW = ceil(src.width * cosA + src.height * sinA).toInt().coerceAtLeast(src.width)
+        val newH = ceil(src.width * sinA + src.height * cosA).toInt().coerceAtLeast(src.height)
+        val out = Bitmap.createBitmap(newW, newH, Bitmap.Config.ARGB_8888)
+        out.eraseColor(android.graphics.Color.WHITE)
+        val matrix = Matrix().apply {
+            postTranslate(-src.width / 2f, -src.height / 2f)
+            postRotate(angleDeg)
+            postTranslate(newW / 2f, newH / 2f)
         }
-
-        return rows.joinToString("\n") { row ->
-            row.sortedBy { it.boundingBox!!.left }.joinToString(" ") { it.text.trim() }
-        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        Canvas(out).drawBitmap(src, matrix, paint)
+        return out
     }
 }
 

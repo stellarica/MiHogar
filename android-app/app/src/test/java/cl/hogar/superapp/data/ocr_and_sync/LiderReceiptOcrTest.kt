@@ -1,0 +1,134 @@
+package cl.hogar.superapp.data.ocr_and_sync
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+class LiderReceiptOcrTest {
+
+    private fun rotateSegment(
+        text: String,
+        xStart: Float,
+        xEnd: Float,
+        yCenter: Float,
+        charHeight: Float,
+        angleDeg: Float
+    ): OcrTextSegment {
+        val rad = (angleDeg * PI / 180.0).toFloat()
+        val cx0 = (xStart + xEnd) * 0.5f
+        val pivotX = 350f
+        val pivotY = 400f
+        val dx = cx0 - pivotX
+        val dy = yCenter - pivotY
+        val rx = pivotX + dx * cos(rad) - dy * sin(rad)
+        val ry = pivotY + dx * sin(rad) + dy * cos(rad)
+        return OcrTextSegment(
+            text = text,
+            cx = rx,
+            cy = ry,
+            width = (xEnd - xStart).coerceAtLeast(8f),
+            trueHeight = charHeight,
+            angleRad = rad
+        )
+    }
+
+    @Test
+    fun reconstructsAndParsesTilted16ItemLiderReceipt() {
+        val rowSpecs = listOf(
+            listOf(220f to 420f to "SUC: AV. DIEZ DE JULIO #1625"),
+            listOf(220f to 415f to "SANTIAGO - REG.METROPOLITANA"),
+            listOf(240f to 390f to "RUT: 76.134.946-5"),
+            listOf(180f to 365f to "Bol. Electronica:", 370f to 475f to "001339960426", 480f to 570f to "Caja: 0087"),
+            listOf(180f to 320f to "Fecha: 13/11/2026", 400f to 540f to "Hora: 12:53:47"),
+            listOf(180f to 440f to "0078742259963 GALL CHOC/VA", 505f to 580f to "$ 3.890"),
+            listOf(180f to 440f to "7803908000843 BARRA DE FRU", 505f to 580f to "$ 4.790"),
+            listOf(180f to 440f to "7801220003276 CROQ PAPAS", 505f to 580f to "$ 2.850"),
+            listOf(180f to 440f to "7802930005710 MANT 200GR", 505f to 580f to "$ 2.850"),
+            listOf(180f to 350f to "CODIGO: 7802910007345"),
+            listOf(180f to 490f to "8X750 YOG PROTEIN ARANDA$", 520f to 580f to "6.000"),
+            listOf(180f to 350f to "CODIGO: 7802900001407"),
+            listOf(180f to 490f to "4X690 YOG PROT FRUTILLA$", 520f to 580f to "2.760"),
+            listOf(180f to 340f to "RF Lleve N x $", 530f to 580f to "-370"),
+            listOf(180f to 440f to "7613287833525 FITNESS M/A", 505f to 580f to "$ 3.490"),
+            listOf(180f to 440f to "7806500241232 SE NOVA 300", 505f to 580f to "$ 2.290"),
+            listOf(180f to 360f to "RF Precio Antes Ahora", 530f to 580f to "-300"),
+            listOf(180f to 350f to "CODIGO: 7802575755575"),
+            listOf(180f to 460f to "3X1.090 ARROZ CHAUFAN", 505f to 580f to "$ 3.270"),
+            listOf(180f to 350f to "CODIGO: 7802800576715"),
+            listOf(180f to 470f to "6X280 REFRESCO MANGO", 505f to 580f to "$ 1.680"),
+            listOf(180f to 340f to "RF Lleve N x $", 530f to 580f to "-546"),
+            listOf(180f to 350f to "CODIGO: 7802800576746"),
+            listOf(180f to 495f to "6X280 REFRESCO MELON TUN$", 520f to 580f to "1.680"),
+            listOf(180f to 340f to "RF Lleve N x $", 530f to 580f to "-364"),
+            listOf(180f to 440f to "8858463003456 ATUN LOMITO", 505f to 580f to "$ 1.350"),
+            listOf(180f to 350f to "CODIGO: 7802910009691"),
+            listOf(180f to 495f to "6X550 LECHE PROTEIN CAPP$", 520f to 580f to "3.300"),
+            listOf(180f to 440f to "0021000026982 M LIGHT 449", 505f to 580f to "$ 4.890"),
+            listOf(180f to 440f to "7809611 721 150 ROLL SALMON", 505f to 580f to "$ 2.890"),
+            listOf(180f to 440f to "8001665710275 RAV CALYCEB", 505f to 580f to "$ 4.690"),
+            listOf(340f to 430f to "SUBTOTAL", 510f to 580f to "51.090"),
+            listOf(360f to 450f to "TOTAL", 510f to 580f to "51.090"),
+            listOf(180f to 330f to "MI CLUB $ 413")
+        )
+
+        val segments = mutableListOf<OcrTextSegment>()
+        rowSpecs.forEachIndexed { idx, cols ->
+            val y = 100f + idx * 18f
+            cols.forEach { (range, text) ->
+                segments.add(rotateSegment(text, range.first, range.second, y, 14f, 9.55f))
+            }
+        }
+
+        val skewDeg = ReceiptGeometryRowReconstructor.estimateSkewDegrees(segments)
+        assertTrue("Expected skew ~9.55 deg, got $skewDeg", skewDeg in 8.5f..10.5f)
+
+        val reconstructed = ReceiptGeometryRowReconstructor.reconstructLines(segments)
+        val parsed = LiderReceiptOcrParser.parse(reconstructed)
+
+        assertEquals("001339960426", parsed.folioNumber)
+        assertEquals("13/11/2026", parsed.dateText)
+        assertEquals(16, parsed.items.size)
+        assertEquals(43, parsed.items.sumOf { it.quantity })
+        assertEquals(51090, parsed.items.sumOf { it.subtotalClp - it.discountClp })
+        assertEquals(51090, parsed.detectedTotalClp)
+        assertEquals("7809611721150", parsed.items[14].barcodeEan)
+        assertEquals("ROLL SALMON", parsed.items[14].description)
+    }
+
+    @Test
+    fun handlesOcrTyposAndSmudges() {
+        val raw = """
+            SUC: AV. DIEZ DE JULIO #1825
+            3ol. Electronica: 001339960426 Caja: 0087
+            Fecha: 13/11/2026 Hora: 12:53:47
+            7801220003276 CROQ PAPAS $ 2 850
+            CODIGO: 7802910007345
+            8750 YOG PROTEIN ARANDA$ 6.000
+            CODIGO: 7802575755575
+            3X1.090 ARROZ CHAUFAN RSy ¢ o a]
+            CODIGO: 7802800576715
+            6X280 REFRESCO MANGO $ l.680
+            RF Lleve N x $ -546
+            SUBTOTAL 13.264
+            MI CLUB $ 413
+            TOTAL $ 13.264
+        """.trimIndent()
+
+        val parsed = LiderReceiptOcrParser.parse(raw)
+        assertEquals("001339960426", parsed.folioNumber)
+        assertEquals(4, parsed.items.size)
+        assertEquals(2850, parsed.items[0].subtotalClp)
+        assertEquals(8, parsed.items[1].quantity)
+        assertEquals(750, parsed.items[1].unitPriceClp)
+        assertEquals(6000, parsed.items[1].subtotalClp)
+        assertEquals(3, parsed.items[2].quantity)
+        assertEquals(1090, parsed.items[2].unitPriceClp)
+        assertEquals(3270, parsed.items[2].subtotalClp)
+        assertEquals(1680, parsed.items[3].subtotalClp)
+        assertEquals(546, parsed.items[3].discountClp)
+        assertEquals(13264, parsed.detectedTotalClp)
+    }
+}

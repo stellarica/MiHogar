@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "4.2.2",
-  "changelog": "Rotación 3D de habitaciones (rotYDeg) en Admin Dashboard y app Android",
+  "versionCode": 6,
+  "versionName": "4.2.3",
+  "changelog": "OCR de boletas PDF inclinadas corregido con enderezado automático y parser Lider mejorado",
   "apkPath": "/api/v1/app/latest.apk"
 }
