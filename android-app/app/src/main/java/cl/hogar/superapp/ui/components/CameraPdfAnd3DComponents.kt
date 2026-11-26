@@ -377,11 +377,34 @@ fun SafeClickableApartment3DCanvas(
                 return Offset(cx + rx * scale, cy - (y * cos(pitchRad) - rz * sin(pitchRad)) * scale)
             }
 
-            fun drawBox(ox: Float, oy: Float, oz: Float, wx: Float, hy: Float, dz: Float, color: Color, stroke: Float) {
-                val v0 = project(ox, oy, oz); val v1 = project(ox + wx, oy, oz)
-                val v2 = project(ox + wx, oy, oz + dz); val v3 = project(ox, oy, oz + dz)
-                val v4 = project(ox, oy + hy, oz); val v5 = project(ox + wx, oy + hy, oz)
-                val v6 = project(ox + wx, oy + hy, oz + dz); val v7 = project(ox, oy + hy, oz + dz)
+            fun drawBox(
+                ox: Float,
+                oy: Float,
+                oz: Float,
+                wx: Float,
+                hy: Float,
+                dz: Float,
+                color: Color,
+                stroke: Float,
+                pivotX: Float = 0f,
+                pivotZ: Float = 0f,
+                rotRad: Float = 0f
+            ) {
+                val cosR = cos(rotRad)
+                val sinR = sin(rotRad)
+                fun projRotated(px: Float, py: Float, pz: Float): Offset {
+                    if (rotRad == 0f) return project(px, py, pz)
+                    val dx = px - pivotX
+                    val dzOff = pz - pivotZ
+                    val rx = pivotX + dx * cosR + dzOff * sinR
+                    val rz = pivotZ - dx * sinR + dzOff * cosR
+                    return project(rx, py, rz)
+                }
+
+                val v0 = projRotated(ox, oy, oz); val v1 = projRotated(ox + wx, oy, oz)
+                val v2 = projRotated(ox + wx, oy, oz + dz); val v3 = projRotated(ox, oy, oz + dz)
+                val v4 = projRotated(ox, oy + hy, oz); val v5 = projRotated(ox + wx, oy + hy, oz)
+                val v6 = projRotated(ox + wx, oy + hy, oz + dz); val v7 = projRotated(ox, oy + hy, oz + dz)
                 val path = Path().apply {
                     moveTo(v0.x, v0.y); lineTo(v1.x, v1.y); lineTo(v2.x, v2.y); lineTo(v3.x, v3.y); close()
                     moveTo(v4.x, v4.y); lineTo(v5.x, v5.y); lineTo(v6.x, v6.y); lineTo(v7.x, v7.y); close()
@@ -393,13 +416,36 @@ fun SafeClickableApartment3DCanvas(
 
             sectorsWithLocations.forEach { group ->
                 val s = group.sector
-                drawBox(s.posX, s.posY, s.posZ, s.widthX, s.heightY, s.depthZ, Color(s.colorHex).copy(alpha = 0.7f), 2.5f)
+                val scx = s.posX + s.widthX / 2f
+                val scz = s.posZ + s.depthZ / 2f
+                val rotRad = Math.toRadians(s.rotYDeg.toDouble()).toFloat()
+                val cosR = cos(rotRad)
+                val sinR = sin(rotRad)
+
+                drawBox(
+                    s.posX, s.posY, s.posZ, s.widthX, s.heightY, s.depthZ,
+                    Color(s.colorHex).copy(alpha = 0.7f), 2.5f,
+                    pivotX = scx, pivotZ = scz, rotRad = rotRad
+                )
                 group.locations.forEach { loc ->
                     val lx = s.posX + loc.relX
                     val ly = s.posY + loc.relY
                     val lz = s.posZ + loc.relZ
-                    drawBox(lx, ly, lz, loc.boxWidth, loc.boxHeight, loc.boxDepth, Color(0xFFFFD54F), 2.2f)
-                    val center2D = project(lx + loc.boxWidth / 2f, ly + loc.boxHeight / 2f, lz + loc.boxDepth / 2f)
+                    drawBox(
+                        lx, ly, lz, loc.boxWidth, loc.boxHeight, loc.boxDepth,
+                        Color(0xFFFFD54F), 2.2f,
+                        pivotX = scx, pivotZ = scz, rotRad = rotRad
+                    )
+                    val cxLocal = lx + loc.boxWidth / 2f
+                    val cyLocal = ly + loc.boxHeight / 2f
+                    val czLocal = lz + loc.boxDepth / 2f
+                    val dx = cxLocal - scx
+                    val dzOff = czLocal - scz
+                    val center2D = project(
+                        scx + dx * cosR + dzOff * sinR,
+                        cyLocal,
+                        scz - dx * sinR + dzOff * cosR
+                    )
                     projectedStorageCenters.add(loc to center2D)
 
                     val itemsHere = visibleInventory.filter { it.location.locationId == loc.locationId }

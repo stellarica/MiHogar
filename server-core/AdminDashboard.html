@@ -96,7 +96,10 @@
                 🎥 Rotar Cámara
               </button>
               <button id="btn-mode-move" type="button" class="mode-btn px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 text-slate-200 font-semibold transition">
-                ✋ Arrastrar Seleccionado en 3D
+                ✋ Arrastrar en 3D
+              </button>
+              <button id="btn-mode-rotate" type="button" class="mode-btn px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 text-slate-200 font-semibold transition">
+                🔄 Girar Habitación en 3D
               </button>
             </div>
             <div class="flex items-center gap-1.5">
@@ -110,7 +113,7 @@
 
           <div class="px-3.5 py-2 border-t border-slate-800 bg-slate-900/90 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <span id="hud-selection" class="font-semibold text-amber-300">Haz clic en un cuadro amarillo o habitación en el 3D para moverlo</span>
-            <span class="text-slate-400">Tip: Rueda = Zoom · Clic = Seleccionar · Shift+Arrastrar = Mover en piso 3D</span>
+            <span class="text-slate-400">Tip: Rueda = Zoom · Shift+Arrastrar = Mover · Alt+Arrastrar = Girar Habitación</span>
           </div>
         </div>
 
@@ -256,6 +259,25 @@
                 <button type="button" data-nudge-sec="-1,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-sky-600 text-white transition">⬅️ Oeste (X-)</button>
                 <button type="button" data-nudge-sec="0,1" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-sky-600 text-white transition">⬇️ Sur (Z+)</button>
                 <button type="button" data-nudge-sec="1,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-sky-600 text-white transition">➡️ Este (X+)</button>
+              </div>
+            </div>
+
+            <!-- Control de Rotación (Eje Y) para Habitación -->
+            <div class="p-3 rounded-lg bg-slate-800/60 border border-cyan-500/30 space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-semibold text-cyan-300">Rotar habitación (Eje Y)</span>
+                <div class="flex items-center gap-1">
+                  <input id="sec-rot" type="number" step="5" min="-180" max="180" value="0" class="w-16 px-1.5 py-0.5 text-xs text-right rounded bg-slate-900 border border-slate-700 text-white" />
+                  <span class="text-[11px] text-slate-400">°</span>
+                </div>
+              </div>
+              <input id="sec-rot-slider" type="range" min="-180" max="180" step="1" value="0" class="w-full accent-cyan-400 cursor-pointer" />
+              <div class="grid grid-cols-5 gap-1">
+                <button type="button" data-rot-sec="-90" class="py-1 text-[11px] font-semibold rounded bg-slate-700 hover:bg-cyan-600 text-white transition">↺ -90°</button>
+                <button type="button" data-rot-sec="-15" class="py-1 text-[11px] font-semibold rounded bg-slate-700 hover:bg-cyan-600 text-white transition">↺ -15°</button>
+                <button type="button" data-rot-sec="reset" class="py-1 text-[11px] font-semibold rounded bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">0°</button>
+                <button type="button" data-rot-sec="15" class="py-1 text-[11px] font-semibold rounded bg-slate-700 hover:bg-cyan-600 text-white transition">↻ +15°</button>
+                <button type="button" data-rot-sec="90" class="py-1 text-[11px] font-semibold rounded bg-slate-700 hover:bg-cyan-600 text-white transition">↻ +90°</button>
               </div>
             </div>
 
@@ -456,6 +478,13 @@
       return Math.round((Number(n) || 0) * 20) / 20;
     }
 
+    function normalizeDeg(deg) {
+      let a = Number(deg) || 0;
+      while (a > 180) a -= 360;
+      while (a <= -180) a += 360;
+      return Math.round(a * 10) / 10;
+    }
+
     function showToast(msg, isError = false) {
       const t = document.getElementById('toast');
       t.textContent = msg;
@@ -524,6 +553,7 @@
           heightY: Number(s.heightY) || 2.4,
           depthZ: Number(s.depthZ) || 1,
           colorHex: hexToColorInt(s.colorHex),
+          rotYDeg: normalizeDeg(s.rotYDeg || 0),
           updatedAtMillis: Number(s.updatedAtMillis) || Date.now()
         }));
         h.locations3D = (h.locations3D || []).map(loc => ({
@@ -725,15 +755,17 @@
       });
     }
 
-    // Modo cámara vs arrastrar 3D & modo inspector
+    // Modo cámara vs arrastrar/girar 3D & modo inspector
     function setInteractionMode(mode) {
       interactionMode = mode;
       document.getElementById('btn-mode-camera').classList.toggle('active', mode === 'camera');
       document.getElementById('btn-mode-move').classList.toggle('active', mode === 'move');
-      previewContainer.style.cursor = mode === 'move' ? 'move' : 'grab';
+      document.getElementById('btn-mode-rotate').classList.toggle('active', mode === 'rotate');
+      previewContainer.style.cursor = mode === 'move' ? 'move' : (mode === 'rotate' ? 'ew-resize' : 'grab');
     }
     document.getElementById('btn-mode-camera').addEventListener('click', () => setInteractionMode('camera'));
     document.getElementById('btn-mode-move').addEventListener('click', () => setInteractionMode('move'));
+    document.getElementById('btn-mode-rotate').addEventListener('click', () => setInteractionMode('rotate'));
 
     function setInspectorMode(mode) {
       inspectorMode = mode;
@@ -771,7 +803,7 @@
       if (inspectorMode === 'sector' && editingSectorId != null) {
         const sec = (home.sectors3D || []).find(s => s.sectorId === editingSectorId);
         if (sec) {
-          hud.textContent = `🏠 ${sec.name} · Pos(${round2(sec.posX)}, ${round2(sec.posZ)}) · ${round2(sec.widthX)}x${round2(sec.depthZ)}m`;
+          hud.textContent = `🏠 ${sec.name} · Pos(${round2(sec.posX)}, ${round2(sec.posZ)}) · Giro: ${normalizeDeg(sec.rotYDeg || 0)}° · ${round2(sec.widthX)}x${round2(sec.depthZ)}m`;
           return;
         }
       }
@@ -799,7 +831,8 @@
     function populateSectorForm(sec) {
       if (!sec) return;
       editingSectorId = sec.sectorId;
-      document.getElementById('sec-form-title').textContent = `Moviendo: ${sec.name}`;
+      const rot = normalizeDeg(sec.rotYDeg || 0);
+      document.getElementById('sec-form-title').textContent = `Editando: ${sec.name}`;
       document.getElementById('sec-name').value = sec.name;
       document.getElementById('sec-x').value = round2(sec.posX);
       document.getElementById('sec-z').value = round2(sec.posZ);
@@ -807,6 +840,8 @@
       document.getElementById('sec-h').value = round2(sec.heightY);
       document.getElementById('sec-d').value = round2(sec.depthZ);
       document.getElementById('sec-color').value = colorIntToHex(sec.colorHex);
+      document.getElementById('sec-rot').value = rot;
+      document.getElementById('sec-rot-slider').value = rot;
       document.getElementById('sec-quick-pick').value = String(sec.sectorId);
       document.getElementById('btn-del-selected-sec').classList.remove('hidden');
     }
@@ -886,6 +921,38 @@
       prevX = e.clientX; prevY = e.clientY;
       movedPx = 0;
 
+      const wantRotate = interactionMode === 'rotate' || e.altKey;
+      if (wantRotate) {
+        const hit = pick3DObject(e);
+        const home = getActiveHome();
+        if (hit && hit.object && hit.object.userData) {
+          const { kind, id } = hit.object.userData;
+          if (kind === 'sector') {
+            selectSector(id, true);
+          } else if (kind === 'location') {
+            const loc = (home.locations3D || []).find(l => l.locationId === id);
+            if (loc) selectSector(loc.sectorId, true);
+          }
+        } else if (inspectorMode === 'location' && editingLocationId != null) {
+          const loc = (home.locations3D || []).find(l => l.locationId === editingLocationId);
+          if (loc) selectSector(loc.sectorId, true);
+        }
+
+        if (editingSectorId != null) {
+          const sec = (home.sectors3D || []).find(s => s.sectorId === editingSectorId);
+          if (sec) {
+            const planeY = sec.posY || 0;
+            const hitPt = raycastFloorAt(e, planeY);
+            const scx = (sec.posX || 0) + (sec.widthX || 0) / 2;
+            const scz = (sec.posZ || 0) + (sec.depthZ || 0) / 2;
+            const startAngle = hitPt ? Math.atan2(hitPt.x - scx, hitPt.z - scz) : 0;
+            dragTarget = { kind: 'rotate-sector', id: sec.sectorId, planeY, scx, scz, startAngle, startX: e.clientX, origRot: sec.rotYDeg || 0 };
+            previewContainer.style.cursor = 'grabbing';
+            return;
+          }
+        }
+      }
+
       const wantMove = interactionMode === 'move' || e.shiftKey;
       if (wantMove) {
         const hit = pick3DObject(e);
@@ -929,16 +996,42 @@
       movedPx += Math.hypot(e.clientX - prevX, e.clientY - prevY);
 
       if (dragTarget) {
+        const home = getActiveHome();
+        if (dragTarget.kind === 'rotate-sector') {
+          const sec = (home.sectors3D || []).find(s => s.sectorId === dragTarget.id);
+          if (sec) {
+            const pt = raycastFloorAt(e, dragTarget.planeY);
+            let deltaDeg = (e.clientX - dragTarget.startX) * 0.5;
+            if (pt && Math.hypot(pt.x - dragTarget.scx, pt.z - dragTarget.scz) >= 0.2) {
+              const curAngle = Math.atan2(pt.x - dragTarget.scx, pt.z - dragTarget.scz);
+              deltaDeg = ((curAngle - dragTarget.startAngle) * 180) / Math.PI;
+            }
+            const stepDeg = e.shiftKey ? 1 : 5;
+            const snapped = Math.round((dragTarget.origRot + deltaDeg) / stepDeg) * stepDeg;
+            sec.rotYDeg = normalizeDeg(snapped);
+            sec.updatedAtMillis = Date.now();
+            document.getElementById('sec-rot').value = sec.rotYDeg;
+            document.getElementById('sec-rot-slider').value = sec.rotYDeg;
+            updateHud();
+            rebuild3DScene();
+          }
+          prevX = e.clientX; prevY = e.clientY;
+          return;
+        }
+
         const pt = raycastFloorAt(e, dragTarget.planeY);
         if (pt) {
           const dx = pt.x - dragTarget.startPt.x;
           const dz = pt.z - dragTarget.startPt.z;
-          const home = getActiveHome();
           if (dragTarget.kind === 'location') {
             const loc = (home.locations3D || []).find(l => l.locationId === dragTarget.id);
-            if (loc) {
-              loc.relX = snap05(dragTarget.origX + dx);
-              loc.relZ = snap05(dragTarget.origZ + dz);
+            const parent = loc ? (home.sectors3D || []).find(s => s.sectorId === loc.sectorId) : null;
+            if (loc && parent) {
+              const rad = ((parent.rotYDeg || 0) * Math.PI) / 180;
+              const dRelX = dx * Math.cos(rad) - dz * Math.sin(rad);
+              const dRelZ = dx * Math.sin(rad) + dz * Math.cos(rad);
+              loc.relX = snap05(dragTarget.origX + dRelX);
+              loc.relZ = snap05(dragTarget.origZ + dRelZ);
               loc.updatedAtMillis = Date.now();
               document.getElementById('loc-rx').value = round2(loc.relX);
               document.getElementById('loc-rz').value = round2(loc.relZ);
@@ -970,10 +1063,11 @@
 
     window.addEventListener('pointerup', e => {
       if (dragTarget) {
+        const wasRotate = dragTarget.kind === 'rotate-sector';
         dragTarget = null;
-        previewContainer.style.cursor = interactionMode === 'move' ? 'move' : 'grab';
+        previewContainer.style.cursor = interactionMode === 'move' ? 'move' : (interactionMode === 'rotate' ? 'ew-resize' : 'grab');
         renderSectorsAndLocations();
-        persistStateSilent('Posición actualizada y guardada.');
+        persistStateSilent(wasRotate ? 'Rotación de habitación guardada.' : 'Posición actualizada y guardada.');
         return;
       }
       if (draggingCamera) {
@@ -1010,6 +1104,7 @@
       locationMeshes = [];
 
       const home = getActiveHome();
+      const sectorPivots = {};
       const sectorMap = {};
       const selectedLoc = inspectorMode === 'location' && editingLocationId != null
         ? (home.locations3D || []).find(l => l.locationId === editingLocationId)
@@ -1020,6 +1115,12 @@
         const isSecSelected = inspectorMode === 'sector' && editingSectorId === s.sectorId;
         const isParentOfSelectedLoc = selectedLoc && selectedLoc.sectorId === s.sectorId;
 
+        const pivot = new THREE.Group();
+        pivot.position.set(s.posX + s.widthX / 2, s.posY + s.heightY / 2, s.posZ + s.depthZ / 2);
+        pivot.rotation.y = ((s.rotYDeg || 0) * Math.PI) / 180;
+        dynamicGroup.add(pivot);
+        sectorPivots[s.sectorId] = pivot;
+
         const geo = new THREE.BoxGeometry(s.widthX, s.heightY, s.depthZ);
         const mat = new THREE.MeshLambertMaterial({
           color: colorIntToHex(s.colorHex),
@@ -1027,7 +1128,7 @@
           opacity: isSecSelected ? 0.42 : (isParentOfSelectedLoc ? 0.30 : 0.20)
         });
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(s.posX + s.widthX / 2, s.posY + s.heightY / 2, s.posZ + s.depthZ / 2);
+        mesh.position.set(0, 0, 0);
         mesh.userData = { kind: 'sector', id: s.sectorId };
 
         const edgeColor = isSecSelected ? 0x22d3ee : (isParentOfSelectedLoc ? 0xfbbf24 : 0x38bdf8);
@@ -1035,14 +1136,15 @@
           new THREE.EdgesGeometry(geo),
           new THREE.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: isSecSelected || isParentOfSelectedLoc ? 0.95 : 0.55 })
         ));
-        dynamicGroup.add(mesh);
+        pivot.add(mesh);
         sectorMeshes.push(mesh);
       });
 
-      // Almacenamientos amarillos posicionados relativo a su sector padre
+      // Almacenamientos amarillos posicionados dentro del pivote de su habitación (rotan y se mueven juntos)
       (home.locations3D || []).forEach(loc => {
         const parent = sectorMap[loc.sectorId];
-        if (!parent) return;
+        const pivot = sectorPivots[loc.sectorId];
+        if (!parent || !pivot) return;
         const isLocSelected = inspectorMode === 'location' && editingLocationId === loc.locationId;
         const bw = loc.boxWidth || 0.8;
         const bh = loc.boxHeight || 1.2;
@@ -1057,18 +1159,20 @@
         });
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.set(
-          parent.posX + (loc.relX || 0) + bw / 2,
-          parent.posY + (loc.relY || 0) + bh / 2,
-          parent.posZ + (loc.relZ || 0) + bd / 2
+          (loc.relX || 0) + bw / 2 - parent.widthX / 2,
+          (loc.relY || 0) + bh / 2 - parent.heightY / 2,
+          (loc.relZ || 0) + bd / 2 - parent.depthZ / 2
         );
         mesh.userData = { kind: 'location', id: loc.locationId };
         mesh.add(new THREE.LineSegments(
           new THREE.EdgesGeometry(geo),
           new THREE.LineBasicMaterial({ color: isLocSelected ? 0x22c55e : 0xffffff })
         ));
-        dynamicGroup.add(mesh);
+        pivot.add(mesh);
         locationMeshes.push(mesh);
       });
+
+      dynamicGroup.updateMatrixWorld(true);
     }
 
     // Pad Direccional para Almacenamientos y Habitaciones
@@ -1120,6 +1224,23 @@
       scheduleSilentSave();
     }
 
+    document.querySelectorAll('[data-rot-sec]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const val = btn.getAttribute('data-rot-sec');
+        const nextRot = val === 'reset'
+          ? 0
+          : normalizeDeg((parseFloat(document.getElementById('sec-rot').value) || 0) + Number(val));
+        document.getElementById('sec-rot').value = nextRot;
+        document.getElementById('sec-rot-slider').value = nextRot;
+        applyLiveSectorInputs();
+      });
+    });
+
+    document.getElementById('sec-rot-slider').addEventListener('input', e => {
+      document.getElementById('sec-rot').value = e.target.value;
+      applyLiveSectorInputs();
+    });
+
     function applyLiveSectorInputs() {
       const home = getActiveHome();
       if (editingSectorId == null) return;
@@ -1131,6 +1252,9 @@
       sec.heightY = Math.max(0.5, parseFloat(document.getElementById('sec-h').value) || 2.4);
       sec.depthZ = Math.max(0.5, parseFloat(document.getElementById('sec-d').value) || 2);
       sec.colorHex = hexToColorInt(document.getElementById('sec-color').value);
+      const rot = normalizeDeg(parseFloat(document.getElementById('sec-rot').value) || 0);
+      sec.rotYDeg = rot;
+      document.getElementById('sec-rot-slider').value = rot;
       sec.updatedAtMillis = Date.now();
       updateHud();
       rebuild3DScene();
@@ -1141,7 +1265,7 @@
       document.getElementById(id).addEventListener('input', applyLiveLocationInputs);
       document.getElementById(id).addEventListener('change', applyLiveLocationInputs);
     });
-    ['sec-x', 'sec-z', 'sec-w', 'sec-h', 'sec-d', 'sec-color'].forEach(id => {
+    ['sec-x', 'sec-z', 'sec-w', 'sec-h', 'sec-d', 'sec-color', 'sec-rot'].forEach(id => {
       document.getElementById(id).addEventListener('input', applyLiveSectorInputs);
       document.getElementById(id).addEventListener('change', applyLiveSectorInputs);
     });
@@ -1203,7 +1327,7 @@
             <span class="w-3 h-3 rounded-sm shrink-0 border border-white/30" style="background:${colorIntToHex(s.colorHex)}"></span>
             <div class="truncate">
               <div class="font-semibold text-white truncate">${s.name}</div>
-              <div class="text-[11px] text-slate-400">Pos(${round2(s.posX)}, ${round2(s.posZ)}) · ${round2(s.widthX)}x${round2(s.depthZ)}m</div>
+              <div class="text-[11px] text-slate-400">Pos(${round2(s.posX)}, ${round2(s.posZ)}) · Giro: ${normalizeDeg(s.rotYDeg || 0)}° · ${round2(s.widthX)}x${round2(s.depthZ)}m</div>
             </div>
           </div>
           <div class="flex gap-1.5 shrink-0">
@@ -1312,6 +1436,8 @@
       document.getElementById('sec-w').value = '3.0';
       document.getElementById('sec-h').value = '2.4';
       document.getElementById('sec-d').value = '3.0';
+      document.getElementById('sec-rot').value = '0';
+      document.getElementById('sec-rot-slider').value = '0';
       document.getElementById('btn-del-selected-sec').classList.add('hidden');
       updateHud();
       rebuild3DScene();
@@ -1333,6 +1459,7 @@
         heightY: Math.max(0.5, parseFloat(document.getElementById('sec-h').value) || 2.4),
         depthZ: Math.max(0.5, parseFloat(document.getElementById('sec-d').value) || 2),
         colorHex: hexToColorInt(document.getElementById('sec-color').value),
+        rotYDeg: normalizeDeg(parseFloat(document.getElementById('sec-rot').value) || 0),
         updatedAtMillis: Date.now()
       };
       home.sectors3D = home.sectors3D || [];

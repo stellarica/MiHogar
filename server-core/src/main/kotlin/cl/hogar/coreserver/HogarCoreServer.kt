@@ -64,6 +64,7 @@ data class Sector3DDto(
     val posX: Float, val posY: Float, val posZ: Float,
     val widthX: Float, val heightY: Float, val depthZ: Float,
     val colorHex: Long,
+    val rotYDeg: Float = 0f,
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 

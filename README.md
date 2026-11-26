@@ -25,8 +25,8 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 ### 2. Servidor Independiente y Admin Dashboard (`server-core/`)
 - **Backend Kotlin JVM** (`HogarCoreServer.kt`): API REST sin dependencias pesadas usando `com.sun.net.httpserver.HttpServer` y persistencia atómica en `server-core/hogar_core_data.json`.
 - **Dashboard Web 3D** (`GET /admin` -> `AdminDashboard.html`):
-  - **Vista 3D Three.js interactiva**: haz clic en cualquier habitación o cuadro amarillo para seleccionarlo, arrástralo directamente sobre el piso 3D (`✋ Arrastrar Seleccionado en 3D` o `Shift + Arrastrar`) o muévelo con precisión mediante el **pad direccional (`X / Y / Z`)** con paso configurable (`0.05m`, `0.1m`, `0.25m`, `0.5m`).
-  - Al mover una habitación/sector, todos sus almacenamientos amarillos se mueven automáticamente con ella.
+  - **Vista 3D Three.js interactiva**: haz clic en cualquier habitación o cuadro amarillo para seleccionarlo, arrástralo directamente sobre el piso 3D (`✋ Arrastrar en 3D` o `Shift + Arrastrar`), gira habitaciones completas (`🔄 Girar Habitación en 3D`, `Alt + Arrastrar`, deslizador o botones `±15° / ±90°`) o muévelas con precisión mediante el **pad direccional (`X / Y / Z`)** con paso configurable (`0.05m`, `0.1m`, `0.25m`, `0.5m`).
+  - Al mover o girar una habitación/sector, todos sus almacenamientos amarillos se mueven y rotan automáticamente con ella.
   - **Gestión de Stock**: crea, edita (nombre, cantidad, ubicación, visibilidad) o elimina objetos sincronizados al instante.
   - **Usuarios y PIN de 4 Dígitos**: crea usuarios con `mustSetPin = true` para exigirles configurar su PIN en el primer login, resetea PINs y asigna roles por hogar (`OWNER`, `MEMBER`, `READ_ONLY`).
   - **Editor JSON Completo**: inspección y edición directa del estado completo del servidor.
@@ -39,7 +39,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.2.1 / versionCode 4)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.2.2 / versionCode 5)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA

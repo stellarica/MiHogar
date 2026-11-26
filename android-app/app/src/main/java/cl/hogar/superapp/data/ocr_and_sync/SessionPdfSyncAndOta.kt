@@ -183,6 +183,7 @@ data class RemoteSectorDto(
     val heightY: Float,
     val depthZ: Float,
     val colorHex: Long,
+    val rotYDeg: Float = 0f,
     val updatedAtMillis: Long = 0L
 )
 
@@ -321,6 +322,7 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                     heightY = it.heightY,
                     depthZ = it.depthZ,
                     colorHex = it.colorHex,
+                    rotYDeg = it.rotYDeg,
                     updatedAtMillis = it.updatedAtMillis
                 )
             }
@@ -457,6 +459,7 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                             heightY = s.heightY,
                             depthZ = s.depthZ,
                             colorHex = s.colorHex,
+                            rotYDeg = s.rotYDeg,
                             updatedAtMillis = s.updatedAtMillis,
                             syncStatus = SyncState.SYNCED
                         )

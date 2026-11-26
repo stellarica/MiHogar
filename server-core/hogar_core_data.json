@@ -112,14 +112,14 @@
                     "sectorId": 5,
                     "homeId": "depto_principal",
                     "name": "Pasillo",
-                    "posX": 3.4,
+                    "posX": 0.1,
                     "posY": 0.0,
-                    "posZ": -2.0,
+                    "posZ": 1.5,
                     "widthX": 2.6,
                     "heightY": 2.4,
                     "depthZ": 1.4,
                     "colorHex": 4286567612,
-                    "updatedAtMillis": 1795147189932
+                    "updatedAtMillis": 1795659326444
                 },
                 {
                     "sectorId": 6,
