@@ -51,11 +51,14 @@
     <button type="button" data-tab="inventory" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
       2. Inventario de Stock (Crear y Editar)
     </button>
+    <button type="button" data-tab="receipts" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
+      3. Boletas Escaneadas y Fechas <span id="tab-rec-undated-badge" class="hidden ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">0</span>
+    </button>
     <button type="button" data-tab="users" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
-      3. Usuarios y PIN (Primer Login)
+      4. Usuarios y PIN (Primer Login)
     </button>
     <button type="button" data-tab="alldata" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
-      4. Editor JSON Completo
+      5. Editor JSON Completo
     </button>
   </nav>
 
@@ -386,7 +389,120 @@
       </div>
     </section>
 
-    <!-- PESTAÑA 3: USUARIOS -->
+    <!-- PESTAÑA 3: BOLETAS ESCANEADAS Y FECHAS (EDITAR TODO EL DETALLE) -->
+    <section id="tab-receipts" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div class="lg:col-span-5 p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-white">Boletas del Hogar (<span id="rec-count">0</span>)</h2>
+            <p id="rec-stats-subtitle" class="text-[11px] text-slate-400">Cargando boletas...</p>
+          </div>
+          <button id="btn-rec-new" type="button" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white">
+            + Nueva Boleta
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <select id="rec-filter-mode" class="px-2.5 py-1.5 text-xs rounded-lg bg-slate-800 border border-slate-700 text-white">
+            <option value="all">Todas las boletas</option>
+            <option value="undated">Solo sin fecha (agregar fecha)</option>
+            <option value="recent4w">Solo últimas 4 semanas</option>
+          </select>
+          <input id="rec-filter-search" type="text" placeholder="Buscar tienda, folio o ítem..."
+            class="px-2.5 py-1.5 text-xs rounded-lg bg-slate-800 border border-slate-700 text-white" />
+        </div>
+
+        <div id="receipts-list" class="space-y-2 max-h-[620px] overflow-y-auto pr-1"></div>
+      </div>
+
+      <div class="lg:col-span-7 p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+          <div>
+            <h2 id="rec-form-title" class="text-sm font-bold text-sky-400">Nueva Boleta</h2>
+            <p class="text-[11px] text-slate-400">La pestaña "Gastos" de la app Android muestra solo las boletas con fecha dentro de las últimas 4 semanas.</p>
+          </div>
+          <button id="btn-rec-cancel" type="button" class="hidden text-xs text-slate-400 underline">Nueva boleta</button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div>
+            <label for="rec-store" class="block text-[11px] text-slate-400 mb-1">Tienda / Supermercado</label>
+            <input id="rec-store" type="text" value="Lider" placeholder="Ej. Lider"
+              class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label for="rec-branch" class="block text-[11px] text-slate-400 mb-1">Sucursal / Dirección</label>
+            <input id="rec-branch" type="text" placeholder="Ej. AV. DIEZ DE JULIO #1625"
+              class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label for="rec-folio" class="block text-[11px] text-slate-400 mb-1">Folio / N° Boleta</label>
+            <input id="rec-folio" type="text" placeholder="Ej. 001311396678"
+              class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+          <div class="sm:col-span-5">
+            <label for="rec-date-text" class="block text-[11px] text-amber-300 font-semibold mb-1">Fecha Compra (DD/MM/AAAA)</label>
+            <input id="rec-date-text" type="text" placeholder="DD/MM/AAAA (ej. 19/11/2026)"
+              class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-amber-500/40 text-white" />
+          </div>
+          <div class="sm:col-span-5">
+            <label for="rec-date-picker" class="block text-[11px] text-slate-400 mb-1">Elegir en Calendario</label>
+            <input id="rec-date-picker" type="date"
+              class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+          <div class="sm:col-span-2">
+            <button id="btn-rec-date-today" type="button" class="w-full py-1.5 text-xs font-semibold rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200">
+              Hoy
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div>
+            <label for="rec-buyer" class="block text-[11px] text-slate-400 mb-1">Comprador</label>
+            <select id="rec-buyer" class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white"></select>
+          </div>
+          <div>
+            <label for="rec-global-discount" class="block text-[11px] text-slate-400 mb-1">Descuento Global ($)</label>
+            <input id="rec-global-discount" type="number" step="1" min="0" value="0"
+              class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+          </div>
+          <div>
+            <label for="rec-manual-total" class="block text-[11px] text-slate-400 mb-1">Total Boleta ($ CLP)</label>
+            <input id="rec-manual-total" type="number" step="1" min="0" value="0"
+              class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white font-semibold" />
+          </div>
+        </div>
+
+        <div class="pt-1 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-xs font-bold text-slate-200 uppercase">Productos de la Boleta (<span id="rec-items-count">0</span>)</h3>
+              <p id="rec-total-preview" class="text-[11px] text-emerald-300">Total calculado: $0</p>
+            </div>
+            <button id="btn-rec-add-item" type="button" class="px-2.5 py-1 text-xs font-semibold rounded bg-sky-600 hover:bg-sky-500 text-white">
+              + Agregar Producto
+            </button>
+          </div>
+
+          <div id="rec-items-list" class="space-y-2 max-h-[340px] overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-800">
+          <button id="btn-save-receipt" type="button" class="flex-1 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white">
+            💾 Guardar Boleta y Sincronizar
+          </button>
+          <button id="btn-del-selected-rec" type="button" class="hidden px-3.5 py-2 text-xs font-semibold rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/40">
+            Eliminar Boleta
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PESTAÑA 4: USUARIOS -->
     <section id="tab-users" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-3 gap-5">
       <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5 h-fit">
         <h2 class="text-sm font-bold text-white">Agregar Usuario</h2>
@@ -408,7 +524,7 @@
       </div>
     </section>
 
-    <!-- PESTAÑA 4: JSON COMPLETO -->
+    <!-- PESTAÑA 5: JSON COMPLETO -->
     <section id="tab-alldata" class="tab-panel hidden space-y-3">
       <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
         <div class="flex items-center justify-between">
@@ -463,6 +579,8 @@
     let editingSectorId = null;
     let editingLocationId = null;
     let editingInventoryId = null;
+    let editingReceiptId = null;
+    let draftReceiptItems = [];
     let pinModalUserId = null;
 
     let interactionMode = 'camera'; // 'camera' | 'move'
@@ -483,6 +601,67 @@
       while (a > 180) a -= 360;
       while (a <= -180) a += 360;
       return Math.round(a * 10) / 10;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function parseReceiptDateLocal(raw) {
+      const token = String(raw || '').trim().split(/\s+/)[0] || '';
+      if (!token) return null;
+      let day, month, year;
+      let m = token.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+      if (m) {
+        day = Number(m[1]);
+        month = Number(m[2]);
+        year = Number(m[3]);
+        if (m[3].length === 2) year += 2000;
+      } else {
+        m = token.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        year = Number(m[1]);
+        month = Number(m[2]);
+        day = Number(m[3]);
+      }
+      if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+      const d = new Date(year, month - 1, day);
+      if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+      return d;
+    }
+
+    function formatDdMmYyyy(d) {
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = String(d.getFullYear()).padStart(4, '0');
+      return `${dd}/${mm}/${yyyy}`;
+    }
+
+    function formatIsoYyyyMmDd(d) {
+      const dd = String(d.getDate()).padStart(2, '0');
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const yyyy = String(d.getFullYear()).padStart(4, '0');
+      return `${yyyy}-${mm}-${dd}`;
+    }
+
+    function normalizeReceiptDateText(raw) {
+      const parsed = parseReceiptDateLocal(raw);
+      return parsed ? formatDdMmYyyy(parsed) : String(raw || '').trim();
+    }
+
+    function isReceiptWithinPast4Weeks(raw) {
+      const d = parseReceiptDateLocal(raw);
+      if (!d) return false;
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const cutoff = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 28);
+      const upper = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+      return d.getTime() >= cutoff.getTime() && d.getTime() <= upper.getTime();
     }
 
     function showToast(msg, isError = false) {
@@ -587,7 +766,35 @@
           updatedAtMillis: Number(item.updatedAtMillis) || Date.now()
         }));
         h.priceRecords = h.priceRecords || [];
-        h.pastReceipts = h.pastReceipts || [];
+        h.pastReceipts = (h.pastReceipts || []).map(rec => {
+          const rid = Number(rec.receiptId) || Date.now();
+          const normItems = (rec.items || []).map((it, idx) => ({
+            receiptItemId: Number(it.receiptItemId) || (rid + idx + 1),
+            receiptId: rid,
+            ownerUserId: String(it.ownerUserId || rec.buyerUserId || 'user_admin'),
+            barcodeEan: it.barcodeEan != null && String(it.barcodeEan).trim() !== '' ? String(it.barcodeEan).trim() : null,
+            realItemName: String(it.realItemName || ''),
+            quantity: Math.max(1, parseInt(it.quantity, 10) || 1),
+            realUnitPriceClp: parseInt(it.realUnitPriceClp, 10) || 0,
+            discountClp: Math.max(0, parseInt(it.discountClp, 10) || 0),
+            visibilityMode: String(it.visibilityMode || 'PUBLIC'),
+            apparentItemName: it.apparentItemName != null && String(it.apparentItemName).trim() !== '' ? String(it.apparentItemName).trim() : null,
+            apparentUnitPriceClp: it.apparentUnitPriceClp != null && it.apparentUnitPriceClp !== '' ? parseInt(it.apparentUnitPriceClp, 10) : null
+          }));
+          return {
+            receiptId: rid,
+            homeId: rec.homeId || h.homeId,
+            storeName: String(rec.storeName || 'Lider').trim() || 'Lider',
+            branchName: String(rec.branchName || '').trim(),
+            folioNumber: String(rec.folioNumber ?? ''),
+            purchaseDateText: normalizeReceiptDateText(rec.purchaseDateText || ''),
+            buyerUserId: String(rec.buyerUserId || 'user_admin'),
+            realTotalClp: parseInt(rec.realTotalClp, 10) || 0,
+            globalDiscountClp: Math.max(0, parseInt(rec.globalDiscountClp, 10) || 0),
+            items: normItems,
+            updatedAtMillis: Number(rec.updatedAtMillis) || Date.now()
+          };
+        });
         h.purchaseRequests = h.purchaseRequests || [];
       });
       copy.homes = homesObj;
@@ -711,6 +918,10 @@
       if (editingSectorId && !(home.sectors3D || []).some(s => s.sectorId === editingSectorId)) {
         editingSectorId = null;
       }
+      if (editingReceiptId != null && !(home.pastReceipts || []).some(r => r.receiptId === editingReceiptId)) {
+        editingReceiptId = null;
+        draftReceiptItems = [];
+      }
       if (!editingLocationId && (home.locations3D || []).length > 0) {
         editingLocationId = home.locations3D[0].locationId;
       }
@@ -738,6 +949,8 @@
       editingSectorId = null;
       editingLocationId = null;
       editingInventoryId = null;
+      editingReceiptId = null;
+      draftReceiptItems = [];
       ensureInitialSelection();
       renderAll();
     });
@@ -1615,7 +1828,434 @@
       await saveFullStateToServer(`Stock "${name}" guardado.`);
     });
 
-    // 3. USUARIOS Y PIN
+    // 3. BOLETAS ESCANEADAS Y FECHAS (EDICIÓN COMPLETA DE BOLETAS E ÍTEMS)
+    function populateReceiptBuyerSelect(selectedUserId) {
+      const sel = document.getElementById('rec-buyer');
+      const users = state.users || [];
+      const currentVal = selectedUserId || sel.value || (users[0] && users[0].userId) || 'user_admin';
+      sel.innerHTML = '';
+      users.forEach(u => {
+        const o = document.createElement('option');
+        o.value = u.userId;
+        o.textContent = `${u.displayName} (@${u.username})`;
+        sel.appendChild(o);
+      });
+      if (currentVal && !users.some(u => u.userId === currentVal)) {
+        const extra = document.createElement('option');
+        extra.value = currentVal;
+        extra.textContent = currentVal;
+        sel.appendChild(extra);
+      }
+      sel.value = currentVal;
+    }
+
+    function syncReceiptDatePickerFromText() {
+      const parsed = parseReceiptDateLocal(document.getElementById('rec-date-text').value);
+      document.getElementById('rec-date-picker').value = parsed ? formatIsoYyyyMmDd(parsed) : '';
+    }
+
+    function computeDraftReceiptTotals() {
+      let grossSum = 0;
+      let itemDiscSum = 0;
+      draftReceiptItems.forEach(it => {
+        const q = Math.max(1, parseInt(it.quantity, 10) || 1);
+        const p = parseInt(it.realUnitPriceClp, 10) || 0;
+        const d = Math.max(0, parseInt(it.discountClp, 10) || 0);
+        grossSum += q * p;
+        itemDiscSum += d;
+      });
+      const globalDisc = Math.max(0, parseInt(document.getElementById('rec-global-discount').value, 10) || 0);
+      const itemsNet = Math.max(0, grossSum - itemDiscSum - globalDisc);
+      const manualInput = document.getElementById('rec-manual-total');
+      if (draftReceiptItems.length > 0) {
+        manualInput.value = String(itemsNet);
+      }
+      const totalShown = draftReceiptItems.length > 0 ? itemsNet : Math.max(0, parseInt(manualInput.value, 10) || 0);
+      document.getElementById('rec-items-count').textContent = String(draftReceiptItems.length);
+      document.getElementById('rec-total-preview').textContent = draftReceiptItems.length > 0
+        ? `Líneas: $${grossSum.toLocaleString('es-CL')} · Desc. ítems: -$${itemDiscSum.toLocaleString('es-CL')} · Desc. global: -$${globalDisc.toLocaleString('es-CL')} = Total: $${totalShown.toLocaleString('es-CL')}`
+        : `Sin líneas individuales · Usando total manual: $${totalShown.toLocaleString('es-CL')}`;
+      return totalShown;
+    }
+
+    function renderDraftReceiptItems() {
+      const container = document.getElementById('rec-items-list');
+      container.innerHTML = '';
+      const users = state.users || [];
+      if (draftReceiptItems.length === 0) {
+        container.innerHTML = '<div class="p-3 rounded-lg bg-slate-950/60 border border-slate-800 text-xs text-slate-400">Esta boleta no tiene productos agregados. Haz clic en <b>+ Agregar Producto</b> o ingresa un total manual arriba.</div>';
+        computeDraftReceiptTotals();
+        return;
+      }
+
+      draftReceiptItems.forEach((it, idx) => {
+        const net = Math.max(0, (Math.max(1, parseInt(it.quantity, 10) || 1) * (parseInt(it.realUnitPriceClp, 10) || 0)) - Math.max(0, parseInt(it.discountClp, 10) || 0));
+        const userOpts = users.map(u => `<option value="${escapeHtml(u.userId)}" ${u.userId === it.ownerUserId ? 'selected' : ''}>${escapeHtml(u.displayName)} (@${escapeHtml(u.username)})</option>`).join('');
+        const extraOwner = (it.ownerUserId && !users.some(u => u.userId === it.ownerUserId))
+          ? `<option value="${escapeHtml(it.ownerUserId)}" selected>${escapeHtml(it.ownerUserId)}</option>`
+          : '';
+        const card = document.createElement('div');
+        card.className = 'p-2.5 rounded-lg bg-slate-800/70 border border-slate-700 space-y-2 text-xs';
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold text-sky-300">Producto #${idx + 1} · Subtotal neto: $${net.toLocaleString('es-CL')}</span>
+            <button type="button" data-remove-rec-item="${idx}" class="px-2 py-0.5 text-[11px] rounded bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30">Quitar</button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <div class="sm:col-span-8">
+              <label class="block text-[10px] text-slate-400 mb-0.5">Nombre Producto</label>
+              <input data-rec-idx="${idx}" data-rec-field="realItemName" type="text" value="${escapeHtml(it.realItemName)}"
+                class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white" />
+            </div>
+            <div class="sm:col-span-4">
+              <label class="block text-[10px] text-slate-400 mb-0.5">Código EAN</label>
+              <input data-rec-idx="${idx}" data-rec-field="barcodeEan" type="text" value="${escapeHtml(it.barcodeEan || '')}" placeholder="Opcional"
+                class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white" />
+            </div>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Cantidad</label>
+              <input data-rec-idx="${idx}" data-rec-field="quantity" type="number" min="1" step="1" value="${Math.max(1, parseInt(it.quantity, 10) || 1)}"
+                class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Precio Unit. ($)</label>
+              <input data-rec-idx="${idx}" data-rec-field="realUnitPriceClp" type="number" min="0" step="1" value="${parseInt(it.realUnitPriceClp, 10) || 0}"
+                class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Descuento ($)</label>
+              <input data-rec-idx="${idx}" data-rec-field="discountClp" type="number" min="0" step="1" value="${Math.max(0, parseInt(it.discountClp, 10) || 0)}"
+                class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white" />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Privacidad</label>
+              <select data-rec-idx="${idx}" data-rec-field="visibilityMode" class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white">
+                <option value="PUBLIC" ${it.visibilityMode === 'PUBLIC' ? 'selected' : ''}>Público</option>
+                <option value="HIDDEN" ${it.visibilityMode === 'HIDDEN' ? 'selected' : ''}>Oculto ($0)</option>
+                <option value="CAMOUFLAGED" ${it.visibilityMode === 'CAMOUFLAGED' ? 'selected' : ''}>Camuflado</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Nombre Aparente</label>
+              <input data-rec-idx="${idx}" data-rec-field="apparentItemName" type="text" value="${escapeHtml(it.apparentItemName || '')}" placeholder="Solo si camuflado"
+                class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Precio Aparente ($)</label>
+              <input data-rec-idx="${idx}" data-rec-field="apparentUnitPriceClp" type="number" min="0" step="1" value="${it.apparentUnitPriceClp != null ? it.apparentUnitPriceClp : ''}" placeholder="Opcional"
+                class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-400 mb-0.5">Dueño de la línea</label>
+            <select data-rec-idx="${idx}" data-rec-field="ownerUserId" class="w-full px-2 py-1 text-xs rounded bg-slate-900 border border-slate-700 text-white">
+              ${userOpts}${extraOwner}
+            </select>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+
+      container.querySelectorAll('[data-remove-rec-item]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const i = Number(btn.getAttribute('data-remove-rec-item'));
+          draftReceiptItems.splice(i, 1);
+          renderDraftReceiptItems();
+        });
+      });
+
+      container.querySelectorAll('[data-rec-field]').forEach(el => {
+        const handler = () => {
+          const i = Number(el.getAttribute('data-rec-idx'));
+          const field = el.getAttribute('data-rec-field');
+          const item = draftReceiptItems[i];
+          if (!item) return;
+          if (field === 'quantity') {
+            item.quantity = Math.max(1, parseInt(el.value, 10) || 1);
+          } else if (field === 'realUnitPriceClp') {
+            item.realUnitPriceClp = Math.max(0, parseInt(el.value, 10) || 0);
+          } else if (field === 'discountClp') {
+            item.discountClp = Math.max(0, parseInt(el.value, 10) || 0);
+          } else if (field === 'apparentUnitPriceClp') {
+            const raw = el.value.trim();
+            item.apparentUnitPriceClp = raw === '' ? null : Math.max(0, parseInt(raw, 10) || 0);
+          } else if (field === 'barcodeEan' || field === 'apparentItemName') {
+            item[field] = el.value.trim() || null;
+          } else {
+            item[field] = el.value;
+          }
+          const cardEl = el.closest('.p-2\\.5');
+          if (cardEl) {
+            const net = Math.max(0, (item.quantity * item.realUnitPriceClp) - (item.discountClp || 0));
+            const titleEl = cardEl.querySelector('.text-sky-300');
+            if (titleEl) titleEl.textContent = `Producto #${i + 1} · Subtotal neto: $${net.toLocaleString('es-CL')}`;
+          }
+          computeDraftReceiptTotals();
+        };
+        el.addEventListener('input', handler);
+        el.addEventListener('change', handler);
+      });
+
+      computeDraftReceiptTotals();
+    }
+
+    function resetReceiptFormToNew() {
+      editingReceiptId = null;
+      draftReceiptItems = [];
+      document.getElementById('rec-form-title').textContent = 'Nueva Boleta';
+      document.getElementById('btn-rec-cancel').classList.add('hidden');
+      document.getElementById('btn-del-selected-rec').classList.add('hidden');
+      document.getElementById('rec-store').value = 'Lider';
+      document.getElementById('rec-branch').value = '';
+      document.getElementById('rec-folio').value = '';
+      document.getElementById('rec-date-text').value = formatDdMmYyyy(new Date());
+      syncReceiptDatePickerFromText();
+      populateReceiptBuyerSelect(null);
+      document.getElementById('rec-global-discount').value = '0';
+      document.getElementById('rec-manual-total').value = '0';
+      renderDraftReceiptItems();
+      renderReceiptsListOnly();
+    }
+
+    function loadReceiptIntoForm(rec) {
+      editingReceiptId = rec.receiptId;
+      draftReceiptItems = (rec.items || []).map(it => ({ ...it }));
+      document.getElementById('rec-form-title').textContent = `Editando Boleta: ${rec.storeName || 'Lider'} #${rec.folioNumber || rec.receiptId}`;
+      document.getElementById('btn-rec-cancel').classList.remove('hidden');
+      document.getElementById('btn-del-selected-rec').classList.remove('hidden');
+      document.getElementById('rec-store').value = rec.storeName || 'Lider';
+      document.getElementById('rec-branch').value = rec.branchName || '';
+      document.getElementById('rec-folio').value = rec.folioNumber || '';
+      document.getElementById('rec-date-text').value = rec.purchaseDateText || '';
+      syncReceiptDatePickerFromText();
+      populateReceiptBuyerSelect(rec.buyerUserId);
+      document.getElementById('rec-global-discount').value = String(rec.globalDiscountClp || 0);
+      document.getElementById('rec-manual-total').value = String(rec.realTotalClp || 0);
+      renderDraftReceiptItems();
+      renderReceiptsListOnly();
+    }
+
+    async function deleteReceiptById(rid) {
+      const home = getActiveHome();
+      home.pastReceipts = (home.pastReceipts || []).filter(r => r.receiptId !== rid);
+      if (editingReceiptId === rid) {
+        editingReceiptId = null;
+        draftReceiptItems = [];
+      }
+      await saveFullStateToServer('Boleta eliminada del servidor.');
+    }
+
+    function renderReceiptsListOnly() {
+      const home = getActiveHome();
+      const allReceipts = home.pastReceipts || [];
+      const undatedCount = allReceipts.filter(r => !parseReceiptDateLocal(r.purchaseDateText)).length;
+      const recent4wCount = allReceipts.filter(r => isReceiptWithinPast4Weeks(r.purchaseDateText)).length;
+
+      document.getElementById('rec-count').textContent = String(allReceipts.length);
+      document.getElementById('rec-stats-subtitle').textContent = `${recent4wCount} en últimas 4 sem. · ${undatedCount} sin fecha`;
+
+      const badge = document.getElementById('tab-rec-undated-badge');
+      if (undatedCount > 0) {
+        badge.textContent = `${undatedCount} sin fecha`;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+
+      const filterMode = document.getElementById('rec-filter-mode').value || 'all';
+      const q = (document.getElementById('rec-filter-search').value || '').trim().toLowerCase();
+
+      const sorted = [...allReceipts].sort((a, b) => {
+        const da = parseReceiptDateLocal(a.purchaseDateText);
+        const db = parseReceiptDateLocal(b.purchaseDateText);
+        if (!da && db) return -1;
+        if (da && !db) return 1;
+        if (da && db && db.getTime() !== da.getTime()) return db.getTime() - da.getTime();
+        return (b.updatedAtMillis || 0) - (a.updatedAtMillis || 0);
+      });
+
+      const filtered = sorted.filter(r => {
+        const hasValidDate = Boolean(parseReceiptDateLocal(r.purchaseDateText));
+        if (filterMode === 'undated' && hasValidDate) return false;
+        if (filterMode === 'recent4w' && !isReceiptWithinPast4Weeks(r.purchaseDateText)) return false;
+        if (q) {
+          const itemNames = (r.items || []).map(i => i.realItemName || '').join(' ').toLowerCase();
+          const hay = `${r.storeName || ''} ${r.branchName || ''} ${r.folioNumber || ''} ${r.purchaseDateText || ''} ${itemNames}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const listEl = document.getElementById('receipts-list');
+      listEl.innerHTML = '';
+      if (filtered.length === 0) {
+        listEl.innerHTML = '<div class="p-3 rounded-lg bg-slate-950/60 border border-slate-800 text-xs text-slate-400">No hay boletas que coincidan con este filtro.</div>';
+        return;
+      }
+
+      filtered.forEach(r => {
+        const d = parseReceiptDateLocal(r.purchaseDateText);
+        const in4w = isReceiptWithinPast4Weeks(r.purchaseDateText);
+        const units = (r.items || []).reduce((acc, it) => acc + (parseInt(it.quantity, 10) || 1), 0);
+        const buyerUser = (state.users || []).find(u => u.userId === r.buyerUserId);
+        const isSel = editingReceiptId === r.receiptId;
+        const dateBadge = !d
+          ? '<span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">⚠️ Sin fecha (oculta en Gastos)</span>'
+          : (in4w
+            ? `<span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">📅 ${escapeHtml(r.purchaseDateText)} · En Gastos (4 sem.)</span>`
+            : `<span class="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-slate-700 text-slate-300 border border-slate-600">📅 ${escapeHtml(r.purchaseDateText)} · &gt; 4 semanas</span>`);
+
+        const div = document.createElement('div');
+        div.className = `p-3 rounded-lg border space-y-1.5 text-xs ${
+          isSel ? 'bg-sky-900/30 border-sky-400' : 'bg-slate-800/70 border-slate-700'
+        }`;
+        div.innerHTML = `
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-bold text-white truncate">${escapeHtml(r.storeName || 'Lider')} · Folio #${escapeHtml(r.folioNumber || r.receiptId)}</div>
+              <div class="text-[11px] text-slate-400">${(r.items || []).length} líneas (${units} un.) · Comprador: ${escapeHtml(buyerUser ? buyerUser.displayName : (r.buyerUserId || '-'))}</div>
+            </div>
+            <div class="font-bold text-emerald-400 shrink-0">$${Number(r.realTotalClp || 0).toLocaleString('es-CL')}</div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div>${dateBadge}</div>
+            <div class="flex gap-1.5">
+              <button type="button" data-edit-rec="${r.receiptId}" class="px-2.5 py-1 text-[11px] font-semibold rounded bg-sky-600 hover:bg-sky-500 text-white">Editar</button>
+              <button type="button" data-del-rec="${r.receiptId}" class="px-2 py-1 text-[11px] rounded bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30">Eliminar</button>
+            </div>
+          </div>
+        `;
+        listEl.appendChild(div);
+      });
+
+      listEl.querySelectorAll('[data-edit-rec]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = Number(btn.getAttribute('data-edit-rec'));
+          const found = (home.pastReceipts || []).find(x => x.receiptId === id);
+          if (found) loadReceiptIntoForm(found);
+        });
+      });
+
+      listEl.querySelectorAll('[data-del-rec]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          await deleteReceiptById(Number(btn.getAttribute('data-del-rec')));
+        });
+      });
+    }
+
+    function renderReceipts() {
+      const home = getActiveHome();
+      if (editingReceiptId != null) {
+        const found = (home.pastReceipts || []).find(x => x.receiptId === editingReceiptId);
+        if (found) {
+          populateReceiptBuyerSelect(found.buyerUserId);
+          renderReceiptsListOnly();
+          return;
+        }
+      }
+      resetReceiptFormToNew();
+    }
+
+    document.getElementById('rec-filter-mode').addEventListener('change', renderReceiptsListOnly);
+    document.getElementById('rec-filter-search').addEventListener('input', renderReceiptsListOnly);
+    document.getElementById('btn-rec-new').addEventListener('click', resetReceiptFormToNew);
+    document.getElementById('btn-rec-cancel').addEventListener('click', resetReceiptFormToNew);
+
+    document.getElementById('rec-date-text').addEventListener('input', syncReceiptDatePickerFromText);
+    document.getElementById('rec-date-picker').addEventListener('change', e => {
+      const parsed = parseReceiptDateLocal(e.target.value);
+      if (parsed) {
+        document.getElementById('rec-date-text').value = formatDdMmYyyy(parsed);
+      }
+    });
+    document.getElementById('btn-rec-date-today').addEventListener('click', () => {
+      document.getElementById('rec-date-text').value = formatDdMmYyyy(new Date());
+      syncReceiptDatePickerFromText();
+    });
+
+    document.getElementById('rec-global-discount').addEventListener('input', computeDraftReceiptTotals);
+    document.getElementById('rec-manual-total').addEventListener('input', computeDraftReceiptTotals);
+
+    document.getElementById('btn-rec-add-item').addEventListener('click', () => {
+      const now = Date.now();
+      const owner = document.getElementById('rec-buyer').value || 'user_admin';
+      draftReceiptItems.push({
+        receiptItemId: now + draftReceiptItems.length + 1,
+        receiptId: editingReceiptId || now,
+        ownerUserId: owner,
+        barcodeEan: null,
+        realItemName: '',
+        quantity: 1,
+        realUnitPriceClp: 0,
+        discountClp: 0,
+        visibilityMode: 'PUBLIC',
+        apparentItemName: null,
+        apparentUnitPriceClp: null
+      });
+      renderDraftReceiptItems();
+    });
+
+    document.getElementById('btn-del-selected-rec').addEventListener('click', async () => {
+      if (editingReceiptId != null) await deleteReceiptById(editingReceiptId);
+    });
+
+    document.getElementById('btn-save-receipt').addEventListener('click', async () => {
+      const home = getActiveHome();
+      const rawDate = document.getElementById('rec-date-text').value.trim();
+      if (rawDate && !parseReceiptDateLocal(rawDate)) {
+        showToast('Formato de fecha inválido. Usa DD/MM/AAAA (ej. 19/11/2026) o el calendario.', true);
+        return;
+      }
+      if (draftReceiptItems.some(it => !String(it.realItemName || '').trim())) {
+        showToast('Todos los productos de la boleta deben tener nombre (o quita las filas vacías).', true);
+        return;
+      }
+      const now = Date.now();
+      const rid = editingReceiptId || now;
+      const buyer = document.getElementById('rec-buyer').value || 'user_admin';
+      const computedTotal = computeDraftReceiptTotals();
+      const folioRaw = document.getElementById('rec-folio').value.trim();
+      const recObj = {
+        receiptId: rid,
+        homeId: activeHomeId,
+        storeName: document.getElementById('rec-store').value.trim() || 'Lider',
+        branchName: document.getElementById('rec-branch').value.trim(),
+        folioNumber: folioRaw || String(rid),
+        purchaseDateText: normalizeReceiptDateText(rawDate),
+        buyerUserId: buyer,
+        realTotalClp: computedTotal,
+        globalDiscountClp: Math.max(0, parseInt(document.getElementById('rec-global-discount').value, 10) || 0),
+        items: draftReceiptItems.map((it, idx) => ({
+          receiptItemId: Number(it.receiptItemId) || (rid + idx + 1),
+          receiptId: rid,
+          ownerUserId: String(it.ownerUserId || buyer),
+          barcodeEan: it.barcodeEan ? String(it.barcodeEan).trim() : null,
+          realItemName: String(it.realItemName || '').trim(),
+          quantity: Math.max(1, parseInt(it.quantity, 10) || 1),
+          realUnitPriceClp: Math.max(0, parseInt(it.realUnitPriceClp, 10) || 0),
+          discountClp: Math.max(0, parseInt(it.discountClp, 10) || 0),
+          visibilityMode: String(it.visibilityMode || 'PUBLIC'),
+          apparentItemName: it.apparentItemName ? String(it.apparentItemName).trim() : null,
+          apparentUnitPriceClp: it.apparentUnitPriceClp != null && it.apparentUnitPriceClp !== '' ? parseInt(it.apparentUnitPriceClp, 10) : null
+        })),
+        updatedAtMillis: now
+      };
+      home.pastReceipts = home.pastReceipts || [];
+      const idx = home.pastReceipts.findIndex(x => x.receiptId === rid);
+      if (idx >= 0) home.pastReceipts[idx] = recObj; else home.pastReceipts.push(recObj);
+      editingReceiptId = rid;
+      const ok = await saveFullStateToServer(`Boleta "${recObj.storeName} #${recObj.folioNumber}" guardada en el servidor.`);
+      if (ok) {
+        const refreshed = (getActiveHome().pastReceipts || []).find(x => x.receiptId === rid);
+        if (refreshed) loadReceiptIntoForm(refreshed);
+      }
+    });
+
+    // 4. USUARIOS Y PIN
     function renderUsers() {
       const list = document.getElementById('users-list');
       const users = state.users || [];
@@ -1766,7 +2406,7 @@
       }
     });
 
-    // 4. JSON Y GUARDADO EN SERVIDOR
+    // 5. JSON Y GUARDADO EN SERVIDOR
     document.getElementById('btn-apply-raw-json').addEventListener('click', async () => {
       try {
         state = JSON.parse(document.getElementById('raw-json-editor').value);
@@ -1806,6 +2446,7 @@
       updateHud();
       rebuild3DScene();
       renderInventory();
+      renderReceipts();
       renderUsers();
       document.getElementById('raw-json-editor').value = JSON.stringify(state, null, 2);
     }

@@ -60,6 +60,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.PI
@@ -259,8 +264,70 @@ object ReceiptVisionTextReconstructor {
 }
 
 // =========================================================================
-// 1. PARSER CALIBRADO PARA BOLETAS REALES DE LIDER (SII CHILE)
+// 1. UTILIDADES DE FECHAS Y PARSER CALIBRADO PARA BOLETAS LIDER (SII CHILE)
 // =========================================================================
+
+object ReceiptDateUtils {
+    private val displayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.US)
+    private val dmyRegex = Regex("""^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$""")
+    private val isoRegex = Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})$""")
+
+    fun parseReceiptDate(raw: String?): LocalDate? {
+        val token = raw?.trim()
+            ?.split(Regex("""\s+"""))
+            ?.firstOrNull()
+            ?.trim()
+            .orEmpty()
+        if (token.isBlank()) return null
+
+        val dmy = dmyRegex.matchEntire(token)
+        if (dmy != null) {
+            val day = dmy.groupValues[1].toIntOrNull() ?: return null
+            val month = dmy.groupValues[2].toIntOrNull() ?: return null
+            val yearToken = dmy.groupValues[3]
+            val year = (yearToken.toIntOrNull() ?: return null).let {
+                if (yearToken.length == 2) 2000 + it else it
+            }
+            return try {
+                LocalDate.of(year, month, day)
+            } catch (_: DateTimeException) {
+                null
+            }
+        }
+
+        val iso = isoRegex.matchEntire(token)
+        if (iso != null) {
+            val year = iso.groupValues[1].toIntOrNull() ?: return null
+            val month = iso.groupValues[2].toIntOrNull() ?: return null
+            val day = iso.groupValues[3].toIntOrNull() ?: return null
+            return try {
+                LocalDate.of(year, month, day)
+            } catch (_: DateTimeException) {
+                null
+            }
+        }
+
+        return null
+    }
+
+    fun normalizeDateText(raw: String?): String {
+        val parsed = parseReceiptDate(raw) ?: return raw?.trim().orEmpty()
+        return parsed.format(displayFormatter)
+    }
+
+    fun todayDdMmYyyy(today: LocalDate = LocalDate.now()): String = today.format(displayFormatter)
+
+    fun toEpochMillis(raw: String?, fallbackMillis: Long = 0L): Long {
+        val parsed = parseReceiptDate(raw) ?: return fallbackMillis
+        return parsed.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    fun isWithinPastFourWeeks(raw: String?, today: LocalDate = LocalDate.now()): Boolean {
+        val date = parseReceiptDate(raw) ?: return false
+        val cutoff = today.minusDays(28)
+        return !date.isBefore(cutoff) && !date.isAfter(today.plusDays(1))
+    }
+}
 
 data class ParsedLiderReceiptItem(
     val barcodeEan: String?,
@@ -290,9 +357,9 @@ object LiderReceiptOcrParser {
     // Patrón 2a: Línea de código previa -> "CODIGO: 7802910007345"
     private val codeLineRegex = Regex("""^C[O0]DIG[O0]\s*[:;.]?\s*([\d\s]{8,17})\b""", RegexOption.IGNORE_CASE)
 
-    // Patrón 2b: Línea con multiplicador -> "8X750 YOG PROTEIN ARANDA$ 6.000" o "3X1.090 ARROZ CHAUFAN $ 3.270"
-    private val multiItemRegex = Regex("""^(\d{1,3})\s*[xX*]\s*(\d{1,3}(?:\.\d{3})*|\d{2,5})\s+(.+)$""")
-    private val standaloneMultiRegex = Regex("""^(\d{1,3})\s*[xX*]\s*(\d{1,3}(?:\.\d{3})*|\d{2,5})\s*$""")
+    // Patrón 2b: Línea con multiplicador -> "8X750 YOG PROTEIN ARANDA$ 6.000" o "8X75C YOG PROTEIN ARANDA$ 6.000"
+    private val multiItemRegex = Regex("""^(\d{1,3})\s*[xX*]\s*([0-9OoCcIl|.]{2,7})\s+(.+)$""")
+    private val standaloneMultiRegex = Regex("""^(\d{1,3})\s*[xX*]\s*([0-9OoCcIl|.]{2,7})\s*$""")
     private val droppedXMultiRegex = Regex("""^(\d{3,6})\s+([A-Za-z].+?)\s*\$?\s*(\d{1,3}(?:\.\d{3})*|\d{3,6})\s*$""")
 
     // Patrón 3: Descuentos -> "RF Precio Antes Ahora -1.000", "RF LLeve N x $ -370", "RF CANJE PESOS MCL -3.567"
@@ -301,7 +368,8 @@ object LiderReceiptOcrParser {
     private val negativeOnlyRegex = Regex("""^[-–~]\s*(\d{1,3}(?:\.\d{3})*|\d{2,6})\s*$""")
 
     private val folioRegex = Regex("""(?:[B38]ol(?:eta)?\.?\s*)?Electr[oó0]nica\s*[:;.]?\s*(\d{6,16})""", RegexOption.IGNORE_CASE)
-    private val dateRegex = Regex("""Fecha\s*[:;.]?\s*(\d{2}/\d{2}/\d{4})""", RegexOption.IGNORE_CASE)
+    private val dateRegex = Regex("""Fecha\s*[:;.]?\s*(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})""", RegexOption.IGNORE_CASE)
+    private val timestampedDateRegex = Regex("""\b(\d{2}[/.-]\d{2}[/.-](?:\d{2}|\d{4}))(?=\s+(?:Hora\s*[:;.]?\s*)?\d{2}:\d{2})""", RegexOption.IGNORE_CASE)
     private val branchRegex = Regex("""SUC\s*[:;.]?\s*(.+)""", RegexOption.IGNORE_CASE)
     private val totalRegex = Regex("""^TOTAL\s*\$?\s*(\d{1,3}(?:\.\d{3})*)\s*$""", RegexOption.IGNORE_CASE)
     private val footerStartRegex = Regex(
@@ -321,13 +389,39 @@ object LiderReceiptOcrParser {
         "DESCUENTO", "MI CLUB", "ML CLUB", "ACUMULADO", "CLIENTE", "RUT", "CAJA", "FOLIO"
     )
 
+    private fun parseOcrNumericToken(raw: String): Int {
+        val normalized = buildString(raw.length) {
+            for (ch in raw.trim()) {
+                when (ch) {
+                    'O', 'o', 'C', 'c' -> append('0')
+                    'I', 'l', '|' -> append('1')
+                    '.', ',', ' ' -> Unit
+                    else -> append(ch)
+                }
+            }
+        }
+        return normalized.toIntOrNull() ?: 0
+    }
+
+    private fun resolveMultiUnitAndSubtotal(qty: Int, rawUnitPrice: Int, parsedSub: Int): Pair<Int, Int> {
+        val expectedSub = qty * rawUnitPrice
+        return if (parsedSub > 0 && qty > 0 && expectedSub != parsedSub && parsedSub % qty == 0) {
+            (parsedSub / qty) to parsedSub
+        } else {
+            val resolvedSub = if (expectedSub > 0) expectedSub else parsedSub
+            val resolvedUnit = if (rawUnitPrice > 0) rawUnitPrice else if (qty > 0 && resolvedSub > 0) resolvedSub / qty else 0
+            resolvedUnit to resolvedSub
+        }
+    }
+
     private fun normalizeOcrLine(raw: String): String {
         var s = raw.trim().replace(Regex("""\s+"""), " ")
         if (s.isBlank()) return ""
-        s = s.replace(Regex("""[¢§](?=\s*[-–\d])"""), "$")
-        s = s.replace(Regex("""\$[:;.]\s*"""), "$ ")
-        s = s.replace(lMistakenAsOneRegex, "1.$1")
-        s = s.replace(splitThousandsAfterDollarRegex, "$1.$2")
+        // Usar lambdas en replace(Regex, ...) para no interpretar '$' como referencia de grupo
+        s = s.replace(Regex("""[¢§](?=\s*[-–\d])""")) { "$" }
+        s = s.replace(Regex("""\$[:;.]\s*""")) { "$ " }
+        s = s.replace(lMistakenAsOneRegex) { "1.${it.groupValues[1]}" }
+        s = s.replace(splitThousandsAfterDollarRegex) { "${it.groupValues[1]}.${it.groupValues[2]}" }
         val spacedEan = leadingSpacedEanRegex.find(s)
         if (spacedEan != null) {
             val digits = spacedEan.groupValues[1].filter { it.isDigit() }
@@ -395,8 +489,18 @@ object LiderReceiptOcrParser {
             if (dateText.isEmpty()) {
                 val dateMatch = dateRegex.find(line)
                 if (dateMatch != null) {
-                    dateText = dateMatch.groupValues[1].trim()
-                    continue
+                    val normalized = ReceiptDateUtils.normalizeDateText(dateMatch.groupValues[1])
+                    if (ReceiptDateUtils.parseReceiptDate(normalized) != null) {
+                        dateText = normalized
+                        continue
+                    }
+                }
+                val tsDateMatch = timestampedDateRegex.find(line)
+                if (tsDateMatch != null) {
+                    val normalized = ReceiptDateUtils.normalizeDateText(tsDateMatch.groupValues[1])
+                    if (ReceiptDateUtils.parseReceiptDate(normalized) != null) {
+                        dateText = normalized
+                    }
                 }
             }
 
@@ -437,17 +541,17 @@ object LiderReceiptOcrParser {
 
             // Si quedó un multiplicador solo en la línea anterior ("8X750")
             if (pendingMultiplier != null) {
-                val (qty, unitPrice) = pendingMultiplier
+                val (qty, rawUnitPrice) = pendingMultiplier
                 pendingMultiplier = null
-                val (desc, parsedSub) = splitMultiTail(line, qty * unitPrice)
-                if (desc.count { it.isLetter() } >= 2) {
-                    val subtotal = if (qty > 0 && unitPrice > 0) qty * unitPrice else parsedSub
+                val (desc, parsedSub) = splitMultiTail(line, qty * rawUnitPrice)
+                val (resolvedUnitPrice, subtotal) = resolveMultiUnitAndSubtotal(qty, rawUnitPrice, parsedSub)
+                if (desc.count { it.isLetter() } >= 2 && resolvedUnitPrice > 0) {
                     items.add(
                         ParsedLiderReceiptItem(
                             barcodeEan = pendingEanFromCodigo,
                             description = desc,
                             quantity = qty,
-                            unitPriceClp = unitPrice,
+                            unitPriceClp = resolvedUnitPrice,
                             subtotalClp = subtotal
                         )
                     )
@@ -466,33 +570,33 @@ object LiderReceiptOcrParser {
                 }
             }
 
-            // Línea multiplicador sola ("8X750")
+            // Línea multiplicador sola ("8X750" o "8X75C")
             val standaloneMulti = standaloneMultiRegex.find(line)
             if (standaloneMulti != null) {
                 val qty = standaloneMulti.groupValues[1].toIntOrNull() ?: 1
-                val unitPrice = parseClp(standaloneMulti.groupValues[2])
+                val unitPrice = parseOcrNumericToken(standaloneMulti.groupValues[2])
                 if (qty > 0 && unitPrice > 0) {
                     pendingMultiplier = qty to unitPrice
                     continue
                 }
             }
 
-            // Línea multiplicador "8X750 YOG PROTEIN ARANDA$ 6.000" o sin subtotal legible
+            // Línea multiplicador "8X750 YOG PROTEIN ARANDA$ 6.000", "8X75C YOG PROTEIN ARANDA$ 6.000" o sin subtotal legible
             val multiMatch = multiItemRegex.find(line)
             if (multiMatch != null) {
                 val qty = multiMatch.groupValues[1].toIntOrNull() ?: 1
-                val unitPrice = parseClp(multiMatch.groupValues[2])
+                val rawUnitPrice = parseOcrNumericToken(multiMatch.groupValues[2])
                 val rest = multiMatch.groupValues[3]
-                val expectedSub = qty * unitPrice
+                val expectedSub = qty * rawUnitPrice
                 val (desc, parsedSub) = splitMultiTail(rest, expectedSub)
-                if (desc.count { it.isLetter() } >= 2 && unitPrice > 0) {
-                    val subtotal = if (expectedSub > 0) expectedSub else parsedSub
+                val (resolvedUnitPrice, subtotal) = resolveMultiUnitAndSubtotal(qty, rawUnitPrice, parsedSub)
+                if (desc.count { it.isLetter() } >= 2 && resolvedUnitPrice > 0) {
                     items.add(
                         ParsedLiderReceiptItem(
                             barcodeEan = pendingEanFromCodigo,
                             description = desc,
                             quantity = qty,
-                            unitPriceClp = unitPrice,
+                            unitPriceClp = resolvedUnitPrice,
                             subtotalClp = subtotal
                         )
                     )

@@ -7,10 +7,10 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 ## Características Principales
 
 ### 1. App Android (`android-app/`)
-- **Gastos y Boletas**: Historial de compras y totales calculados dinámicamente según la visibilidad de cada ítem (`PUBLIC`, `HIDDEN`, `CAMOUFLAGED` con nombre y precio aparente).
+- **Gastos y Boletas (Últimas 4 Semanas)**: Historial de compras filtrado automáticamente a las boletas con fecha dentro de las **últimas 4 semanas (28 días)** y totales calculados dinámicamente según la visibilidad de cada ítem (`PUBLIC`, `HIDDEN`, `CAMOUFLAGED` con nombre y precio aparente).
 - **Cámara OCR y Boletas PDF**:
   - **Cámara en vivo** (`FixedLiveCameraScanner`) con solicitud de permiso en tiempo de ejecución y modo `COMPATIBLE` para evitar pantalla negra.
-  - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` (2x) + ML Kit OCR con reconstrucción tabular de filas y editor previo línea por línea antes de guardar y sincronizar.
+  - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` en alta resolución, enderezado automático de páginas inclinadas y reconstrucción geométrica de filas con editor previo (incluyendo tienda, folio, fecha y productos).
   - Parsers calibrados para flejes de góndola y boletas de Lider Chile (`LiderShelfTagOcrParser`, `LiderReceiptOcrParser`).
 - **Hogar 3D y Stock**:
   - Pestaña completamente **desplazable verticalmente** y **minimizable** (`Minimizar 3D` / `Mostrar 3D`) para priorizar la lista de stock visible.
@@ -28,6 +28,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
   - **Vista 3D Three.js interactiva**: haz clic en cualquier habitación o cuadro amarillo para seleccionarlo, arrástralo directamente sobre el piso 3D (`✋ Arrastrar en 3D` o `Shift + Arrastrar`), gira habitaciones completas (`🔄 Girar Habitación en 3D`, `Alt + Arrastrar`, deslizador o botones `±15° / ±90°`) o muévelas con precisión mediante el **pad direccional (`X / Y / Z`)** con paso configurable (`0.05m`, `0.1m`, `0.25m`, `0.5m`).
   - Al mover o girar una habitación/sector, todos sus almacenamientos amarillos se mueven y rotan automáticamente con ella.
   - **Gestión de Stock**: crea, edita (nombre, cantidad, ubicación, visibilidad) o elimina objetos sincronizados al instante.
+  - **Boletas Escaneadas y Fechas**: revisa todas las boletas del hogar, identifica boletas sin fecha, agrega o corrige la fecha (`DD/MM/AAAA` o calendario) para incluirlas en el resumen de las últimas 4 semanas y edita cualquier detalle de cabecera o producto (nombre, cantidad, precio, descuento RF, EAN o privacidad).
   - **Usuarios y PIN de 4 Dígitos**: crea usuarios con `mustSetPin = true` para exigirles configurar su PIN en el primer login, resetea PINs y asigna roles por hogar (`OWNER`, `MEMBER`, `READ_ONLY`).
   - **Editor JSON Completo**: inspección y edición directa del estado completo del servidor.
 
@@ -39,7 +40,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.2.3 / versionCode 6)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.2.4 / versionCode 7)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA

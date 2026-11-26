@@ -65,6 +65,7 @@ import cl.hogar.superapp.data.local.StorageLocationEntity
 import cl.hogar.superapp.data.local.VisibilityMode
 import cl.hogar.superapp.data.ocr_and_sync.ParsedLiderReceiptItem
 import cl.hogar.superapp.data.ocr_and_sync.PdfReceiptOcrImporter
+import cl.hogar.superapp.data.ocr_and_sync.ReceiptDateUtils
 import cl.hogar.superapp.data.ocr_and_sync.ReceiptVisionTextReconstructor
 import cl.hogar.superapp.displayNameFor
 import com.google.mlkit.vision.common.InputImage
@@ -213,15 +214,24 @@ data class EditableReceiptItem(
 
 @Composable
 fun PdfReceiptImportAndReviewPanel(
-    onConfirmAndSaveReceipt: (store: String, folio: String, dateText: String, items: List<EditableReceiptItem>) -> Unit
+    onConfirmAndSaveReceipt: (
+        store: String,
+        branch: String,
+        folio: String,
+        dateText: String,
+        globalDiscountClp: Int,
+        items: List<EditableReceiptItem>
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val pdfImporter = remember { PdfReceiptOcrImporter(context) }
 
     var storeName by remember { mutableStateOf("Lider") }
+    var branchName by remember { mutableStateOf("") }
     var folioNumber by remember { mutableStateOf("") }
     var dateText by remember { mutableStateOf("") }
+    var globalDiscountClp by remember { mutableStateOf(0) }
     var statusText by remember { mutableStateOf("Selecciona una boleta PDF para extraer sus productos automáticamente.") }
     val editableItems = remember { mutableStateListOf<EditableReceiptItem>() }
 
@@ -234,8 +244,10 @@ fun PdfReceiptImportAndReviewPanel(
                 val res = pdfImporter.extractReceiptFromPdfUri(uri)
                 res.onSuccess { parsed ->
                     storeName = parsed.storeName
+                    branchName = parsed.branchName
                     folioNumber = parsed.folioNumber
                     dateText = parsed.dateText
+                    globalDiscountClp = parsed.globalDiscountClp
                     editableItems.clear()
                     parsed.items.forEach { item: ParsedLiderReceiptItem ->
                         editableItems.add(
@@ -273,6 +285,13 @@ fun PdfReceiptImportAndReviewPanel(
             OutlinedTextField(value = storeName, onValueChange = { storeName = it }, label = { Text("Tienda") }, modifier = Modifier.weight(1f))
             OutlinedTextField(value = folioNumber, onValueChange = { folioNumber = it }, label = { Text("Folio") }, modifier = Modifier.weight(1f))
         }
+        OutlinedTextField(
+            value = dateText,
+            onValueChange = { dateText = it },
+            label = { Text("Fecha (DD/MM/AAAA)") },
+            placeholder = { Text("Ej: 19/11/2026") },
+            modifier = Modifier.fillMaxWidth()
+        )
 
         if (editableItems.isNotEmpty()) {
             LazyColumn(
@@ -325,8 +344,18 @@ fun PdfReceiptImportAndReviewPanel(
 
             if (editableItems.isNotEmpty()) {
                 Button(onClick = {
-                    onConfirmAndSaveReceipt(storeName, folioNumber, dateText, editableItems.toList())
+                    val normalizedDate = ReceiptDateUtils.normalizeDateText(dateText)
+                    onConfirmAndSaveReceipt(
+                        storeName,
+                        branchName,
+                        folioNumber,
+                        normalizedDate,
+                        globalDiscountClp,
+                        editableItems.toList()
+                    )
                     editableItems.clear()
+                    branchName = ""
+                    globalDiscountClp = 0
                     statusText = "Boleta guardada y enviada a sincronización con el servidor."
                 }) {
                     Text("Guardar y Subir al Servidor")

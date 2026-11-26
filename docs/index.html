@@ -31,7 +31,7 @@
         <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-400 font-extrabold text-sm shrink-0">MH</div>
         <div class="truncate">
           <span class="font-bold text-white text-sm md:text-base">MiHogar &amp; HogarCoreServer</span>
-          <span class="hidden sm:inline-block ml-2 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v4.2.3 Docs</span>
+          <span class="hidden sm:inline-block ml-2 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v4.2.4 Docs</span>
         </div>
       </div>
 
@@ -141,8 +141,8 @@
         <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">2.</span> Cómo Funciona la Aplicación Android (MiHogar)</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
-            <h3 class="text-sm font-bold text-white">Presupuesto y Compras Agendadas</h3>
-            <p class="text-xs text-slate-300 leading-relaxed">Define un tope mensual en CLP, compara el gasto proyectado de productos agendados y boletas pasadas, y calcula el ahorro acumulado por ofertas.</p>
+            <h3 class="text-sm font-bold text-white">Gastos de las Últimas 4 Semanas</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">Filtra automáticamente las boletas de compra a las últimas 4 semanas (28 días) según su fecha y calcula totales según la visibilidad de cada ítem.</p>
           </div>
           <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
             <h3 class="text-sm font-bold text-white">Hogar 3D Desplazable y Minimizable</h3>
@@ -234,8 +234,12 @@
             <p class="text-slate-300">Visualiza y edita objetos almacenados en cada mueble, stock actual y reglas de ocultamiento/camuflaje (nombre y precio aparente).</p>
           </div>
           <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-            <div class="font-bold text-white">Editor Completo de Datos</div>
-            <p class="text-slate-300">Permite modificar precios, boletas pasadas, solicitudes y el estado JSON completo (<code>PUT /api/v1/admin/state</code>), persistiendo al instante en <code>hogar_core_data.json</code>.</p>
+            <div class="font-bold text-white">Editor de Boletas Escaneadas y Fechas</div>
+            <p class="text-slate-300">Agrega o edita fechas (<code>DD/MM/AAAA</code> o calendario), tienda, folio, descuentos y líneas de productos en boletas pasadas desde <code>/admin</code> para sincronizarlas con el filtro de 4 semanas en Android.</p>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+            <div class="font-bold text-white">Editor Completo JSON</div>
+            <p class="text-slate-300">Permite inspeccionar y modificar el estado JSON completo (<code>PUT /api/v1/admin/state</code>), persistiendo al instante en <code>hogar_core_data.json</code>.</p>
           </div>
         </div>
       </section>

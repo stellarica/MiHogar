@@ -137,12 +137,12 @@ data class ReceiptItemDto(
 data class PastReceiptDto(
     val receiptId: Long,
     val homeId: String,
-    val storeName: String,
+    val storeName: String = "Lider",
     val branchName: String = "",
-    val folioNumber: String,
-    val purchaseDateText: String,
-    val buyerUserId: String,
-    val realTotalClp: Int,
+    val folioNumber: String = "",
+    val purchaseDateText: String = "",
+    val buyerUserId: String = "user_admin",
+    val realTotalClp: Int = 0,
     val globalDiscountClp: Int = 0,
     val items: List<ReceiptItemDto> = emptyList(),
     val updatedAtMillis: Long = System.currentTimeMillis()
@@ -640,7 +640,10 @@ object CoreRepository {
             if (home.priceRecords.none { it.recordId == inc.recordId && it.recordedAtMillis == inc.recordedAtMillis }) home.priceRecords.add(inc)
         }
         req.pastReceipts.forEach { inc ->
-            val idx = home.pastReceipts.indexOfFirst { it.folioNumber == inc.folioNumber && it.storeName == inc.storeName }
+            val idx = home.pastReceipts.indexOfFirst {
+                it.receiptId == inc.receiptId ||
+                    (inc.folioNumber.isNotBlank() && it.folioNumber == inc.folioNumber && it.storeName == inc.storeName)
+            }
             if (idx == -1) home.pastReceipts.add(inc) else if (inc.updatedAtMillis >= home.pastReceipts[idx].updatedAtMillis) home.pastReceipts[idx] = inc
         }
         req.purchaseRequests.forEach { inc ->

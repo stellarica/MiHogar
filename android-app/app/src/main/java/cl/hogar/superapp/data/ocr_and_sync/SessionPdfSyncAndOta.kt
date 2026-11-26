@@ -607,11 +607,14 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                     dao.deleteSyncedSectorsNotIn(homeId, keepSectorIds)
                 }
 
-                // 4) Aplicar boletas sincronizadas
+                // 4) Aplicar boletas sincronizadas (incluidas fechas e ítems editados en /admin) y podar eliminadas
+                val keptReceiptIds = mutableListOf<Long>()
                 remote.pastReceipts.forEach { r ->
-                    val existingReceipt = if (r.folioNumber.isNotBlank()) {
+                    val existingReceipt = dao.getReceiptById(r.receiptId) ?: if (r.folioNumber.isNotBlank()) {
                         dao.findReceiptByFolio(homeId, r.storeName, r.folioNumber)
                     } else null
+                    val normalizedDate = ReceiptDateUtils.normalizeDateText(r.purchaseDateText)
+                    val dateMillis = ReceiptDateUtils.toEpochMillis(normalizedDate, 0L)
                     val targetReceiptId = dao.insertReceipt(
                         PastPurchaseReceiptEntity(
                             receiptId = existingReceipt?.receiptId ?: r.receiptId,
@@ -619,7 +622,8 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                             storeName = r.storeName,
                             branchName = r.branchName,
                             folioOrNumber = r.folioNumber,
-                            purchaseDateText = r.purchaseDateText,
+                            purchaseDateText = normalizedDate,
+                            purchaseDateMillis = dateMillis,
                             buyerUserId = r.buyerUserId,
                             realTotalClp = r.realTotalClp,
                             globalDiscountClp = r.globalDiscountClp,
@@ -627,11 +631,13 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                             syncStatus = SyncState.SYNCED
                         )
                     )
+                    keptReceiptIds.add(targetReceiptId)
                     dao.deleteReceiptItemsForReceipt(targetReceiptId)
-                    r.items.forEach { item ->
+                    r.items.forEachIndexed { idx, item ->
+                        val fallbackItemId = if (item.receiptItemId > 0L) item.receiptItemId else (targetReceiptId + idx + 1L)
                         dao.insertReceiptItem(
                             ReceiptItemEntity(
-                                receiptItemId = item.receiptItemId,
+                                receiptItemId = fallbackItemId,
                                 receiptId = targetReceiptId,
                                 ownerUserId = item.ownerUserId,
                                 barcodeEan = item.barcodeEan,
@@ -647,6 +653,11 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                         )
                     }
                 }
+                if (keptReceiptIds.isEmpty()) {
+                    dao.deleteAllSyncedReceipts(homeId)
+                } else {
+                    dao.deleteSyncedReceiptsNotIn(homeId, keptReceiptIds.distinct())
+                }
 
                 // 5) Aplicar solicitudes de compra de TODOS los usuarios del hogar
                 remote.purchaseRequests.forEach { reqItem ->
@@ -656,7 +667,7 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                 }
 
                 Result.success(
-                    "Sincronizado: ${remote.sectors3D.size} sectores, ${remote.inventoryObjects.size} objetos en stock y ${remote.purchaseRequests.size} solicitudes."
+                    "Sincronizado: ${remote.sectors3D.size} sectores, ${remote.inventoryObjects.size} objetos en stock, ${remote.pastReceipts.size} boletas y ${remote.purchaseRequests.size} solicitudes."
                 )
             }
         } catch (e: Exception) {

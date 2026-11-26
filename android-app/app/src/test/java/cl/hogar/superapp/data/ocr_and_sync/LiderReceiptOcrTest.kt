@@ -1,8 +1,11 @@
 package cl.hogar.superapp.data.ocr_and_sync
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -130,5 +133,109 @@ class LiderReceiptOcrTest {
         assertEquals(1680, parsed.items[3].subtotalClp)
         assertEquals(546, parsed.items[3].discountClp)
         assertEquals(13264, parsed.detectedTotalClp)
+    }
+
+    @Test
+    fun doesNotThrowIllegalGroupReferenceOnCentSectionOrDollarPunctuation() {
+        val raw = """
+            Bol. Electronica: 001311396678 Caja: 0086
+            Fecha: 19/11/2026 Hora: 17:58:39
+            0078742259864 GALLETA LIMO ¢ 3.890
+            CODIGO: 7802900001407
+            4X690 YOG PROT FRUTILLA$: 2.760
+            RF Lleve N x $ § -370
+            CODIGO: 7802800576746
+            6X280 REFRESCO MELON TUN$. 1.680
+            7801220003276 CROQ PAPAS $; 2.850
+            TOTAL $ 10.810
+        """.trimIndent()
+
+        val parsed = LiderReceiptOcrParser.parse(raw)
+        assertEquals("001311396678", parsed.folioNumber)
+        assertEquals("19/11/2026", parsed.dateText)
+        assertEquals(4, parsed.items.size)
+        assertEquals(3890, parsed.items[0].subtotalClp)
+        assertEquals(2760, parsed.items[1].subtotalClp)
+        assertEquals(370, parsed.items[1].discountClp)
+        assertEquals(1680, parsed.items[2].subtotalClp)
+        assertEquals(2850, parsed.items[3].subtotalClp)
+        assertEquals(10810, parsed.detectedTotalClp)
+    }
+
+    @Test
+    fun parsesSecondUploaded16Item50UnitLiderReceipt() {
+        val raw = """
+            SUC: AV. DIEZ DE JULIO #1625
+            SANTIAGO - REG.METROPOLITANA
+            RUT: 76.134.946-5
+            Bol. Electronica: 001311396678 Caja: 0086
+            Fecha: 19/11/2026 Hora: 17:58:39
+            0078742259864 GALLETA LIMO $ 3.890
+            7803520003109 COOKIE DIET $ 3.290
+            7801909002750 LOM PV 450G $ 5.590
+            7613287833525 FITNESS M/A $ 3.490
+            CODIGO: 7801220003276
+            2X2.850 CROQUETAS DE PAPAS$ 5.700
+            CODIGO: 7802910007345
+            8X75C YOG PROTEIN ARANDA$ 6.000
+            CODIGO: 7802900001407
+            4X690 YOG PROT FRUTILLA$ 2.760
+            RF Lleve N x $ -370
+            CODIGO: 7802900002039
+            4X690 PROTEIN VAIN $ 2.760
+            RF Lleve N x $ -370
+            7806500496922 TP NOVA 100M $ 3.590
+            7809611721198 NUGG SALMON $ 2.550
+            CODIGO: 7802800576715
+            10X280 REFRESCO MANGO $ 2.800
+            RF Lleve N x $ -820
+            CODIGO: 7802800576746
+            6X280 REFRESCO MELON TUN$ 1.680
+            RF Lleve N x $ -410
+            CODIGO: 8858463003456
+            2X1.350 ATUN LOMITO AG 160$ 2.700
+            CODIGO: 7802910009691
+            6X550 LECHE PROTEIN CAPP$ 3.300
+            7802410004936 PALTA CILA $ 2.690
+            RF Precio Antes Ahora -700
+            8001665700115 TON PASTA HU $ 4.550
+            SUBTOTAL 54.670
+            TOTAL $ 54.670
+            TOTAL NUMERO DE ARTIC VEND = 50
+        """.trimIndent()
+
+        val parsed = LiderReceiptOcrParser.parse(raw)
+        assertEquals("001311396678", parsed.folioNumber)
+        assertEquals("19/11/2026", parsed.dateText)
+        assertEquals(16, parsed.items.size)
+        assertEquals(50, parsed.items.sumOf { it.quantity })
+        val yog = parsed.items[5]
+        assertEquals(8, yog.quantity)
+        assertEquals(750, yog.unitPriceClp)
+        assertEquals(6000, yog.subtotalClp)
+        val atun = parsed.items[12]
+        assertEquals(2, atun.quantity)
+        assertEquals(1350, atun.unitPriceClp)
+        assertEquals(2700, atun.subtotalClp)
+        assertEquals(54670, parsed.items.sumOf { it.subtotalClp - it.discountClp })
+        assertEquals(54670, parsed.detectedTotalClp)
+    }
+
+    @Test
+    fun filtersReceiptsToPastFourWeeksAndNormalizesDates() {
+        val today = LocalDate.of(2026, 11, 26)
+
+        assertEquals(LocalDate.of(2026, 11, 19), ReceiptDateUtils.parseReceiptDate("19/11/2026"))
+        assertEquals("19/11/2026", ReceiptDateUtils.normalizeDateText("2026-11-19"))
+        assertEquals("19/11/2026", ReceiptDateUtils.normalizeDateText("19.11.26 17:58"))
+        assertNull(ReceiptDateUtils.parseReceiptDate(""))
+        assertNull(ReceiptDateUtils.parseReceiptDate("31/02/2026"))
+
+        assertTrue(ReceiptDateUtils.isWithinPastFourWeeks("19/11/2026", today))
+        assertTrue(ReceiptDateUtils.isWithinPastFourWeeks("13/11/2026", today))
+        assertTrue(ReceiptDateUtils.isWithinPastFourWeeks("29/10/2026", today)) // exactamente 28 días
+        assertFalse(ReceiptDateUtils.isWithinPastFourWeeks("28/10/2026", today)) // 29 días
+        assertFalse(ReceiptDateUtils.isWithinPastFourWeeks("", today))
+        assertFalse(ReceiptDateUtils.isWithinPastFourWeeks("   ", today))
     }
 }

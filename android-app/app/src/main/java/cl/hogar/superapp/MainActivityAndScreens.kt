@@ -80,6 +80,7 @@ import cl.hogar.superapp.data.ocr_and_sync.AppVersionInfo
 import cl.hogar.superapp.data.ocr_and_sync.FullBiDirectionalSyncManager
 import cl.hogar.superapp.data.ocr_and_sync.LiderReceiptOcrParser
 import cl.hogar.superapp.data.ocr_and_sync.LiderShelfTagOcrParser
+import cl.hogar.superapp.data.ocr_and_sync.ReceiptDateUtils
 import cl.hogar.superapp.data.ocr_and_sync.SelfHostedApkUpdater
 import cl.hogar.superapp.data.ocr_and_sync.ServerAuthClient
 import cl.hogar.superapp.ui.auth.ServerUserSwitcherDialog
@@ -373,7 +374,20 @@ fun BudgetAndApparentPriceScreen(
     activeUserId: String,
     pastReceipts: List<ReceiptWithItems>
 ) {
-    val visiblePastSpentTotal = pastReceipts.sumOf { it.apparentTotalFor(activeUserId) }
+    val recentReceipts = remember(pastReceipts) {
+        pastReceipts
+            .filter { ReceiptDateUtils.isWithinPastFourWeeks(it.receipt.purchaseDateText) }
+            .sortedWith(
+                compareByDescending<ReceiptWithItems> {
+                    ReceiptDateUtils.parseReceiptDate(it.receipt.purchaseDateText)?.toEpochDay() ?: Long.MIN_VALUE
+                }.thenByDescending { it.receipt.updatedAtMillis }
+            )
+    }
+    val excludedCount = (pastReceipts.size - recentReceipts.size).coerceAtLeast(0)
+    val undatedCount = remember(pastReceipts) {
+        pastReceipts.count { ReceiptDateUtils.parseReceiptDate(it.receipt.purchaseDateText) == null }
+    }
+    val visiblePastSpentTotal = recentReceipts.sumOf { it.apparentTotalFor(activeUserId) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(
@@ -382,48 +396,83 @@ fun BudgetAndApparentPriceScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = "Resumen de Gastos del Hogar",
+                    text = "Resumen de Gastos (Últimas 4 Semanas)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Gasto Total en Boletas Pasadas: ${formatClp(visiblePastSpentTotal)}",
+                    text = "Gasto Total (Últimas 4 Semanas): ${formatClp(visiblePastSpentTotal)}",
                     fontWeight = FontWeight.SemiBold
                 )
+                if (excludedCount > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val undatedNote = if (undatedCount > 0) {
+                        " ($undatedCount sin fecha: agrégalas en /admin)"
+                    } else ""
+                    Text(
+                        text = "Mostrando ${recentReceipts.size} de ${pastReceipts.size} boletas · $excludedCount anteriores o sin fecha ocultas$undatedNote.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
             }
         }
 
-        Text("Historial de Boletas (${pastReceipts.size})", fontWeight = FontWeight.Bold)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(pastReceipts, key = { it.receipt.receiptId }) { receiptWithItems ->
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${receiptWithItems.receipt.storeName} (Folio #${receiptWithItems.receipt.folioOrNumber})",
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Total: ${formatClp(receiptWithItems.apparentTotalFor(activeUserId))}",
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        receiptWithItems.items.forEach { item ->
-                            val visibleName = item.visibleNameFor(activeUserId)
-                            if (visibleName != null) {
-                                val visibleSub = item.visibleSubtotalFor(activeUserId)
-                                val privacyTag = if (activeUserId == item.ownerUserId && item.visibilityMode != VisibilityMode.PUBLIC) {
-                                    " [${item.visibilityMode}: otros ven '${item.apparentItemName ?: "Oculto"}' a ${formatClp(item.apparentUnitPriceClp ?: 0)}]"
-                                } else ""
+        Text("Boletas de las Últimas 4 Semanas (${recentReceipts.size})", fontWeight = FontWeight.Bold)
+        if (recentReceipts.isEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "No hay boletas registradas con fecha dentro de las últimas 4 semanas. Si tienes boletas sin fecha, edítalas en el Dashboard Admin (/admin).",
+                    modifier = Modifier.padding(14.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(recentReceipts, key = { it.receipt.receiptId }) { receiptWithItems ->
+                    val r = receiptWithItems.receipt
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Text(
-                                    text = "• ${item.quantity}x $visibleName: ${formatClp(visibleSub)}$privacyTag",
-                                    style = MaterialTheme.typography.bodySmall
+                                    text = "${r.storeName} (Folio #${r.folioOrNumber})",
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Total: ${formatClp(receiptWithItems.apparentTotalFor(activeUserId))}",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            val branchSuffix = r.branchName.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                            Text(
+                                text = "Fecha: ${r.purchaseDateText}$branchSuffix",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            receiptWithItems.items.forEach { item ->
+                                val visibleName = item.visibleNameFor(activeUserId)
+                                if (visibleName != null) {
+                                    val visibleSub = item.visibleSubtotalFor(activeUserId)
+                                    val privacyTag = if (activeUserId == item.ownerUserId && item.visibilityMode != VisibilityMode.PUBLIC) {
+                                        " [${item.visibilityMode}: otros ven '${item.apparentItemName ?: "Oculto"}' a ${formatClp(item.apparentUnitPriceClp ?: 0)}]"
+                                    } else ""
+                                    Text(
+                                        text = "• ${item.quantity}x $visibleName: ${formatClp(visibleSub)}$privacyTag",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                            if (r.globalDiscountClp > 0) {
+                                Text(
+                                    text = "• Descuento global boleta: -${formatClp(r.globalDiscountClp)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
@@ -461,6 +510,7 @@ fun OcrPricesAndReceiptsScreen(
 
     var receiptStore by remember { mutableStateOf("Lider") }
     var receiptFolio by remember { mutableStateOf("984120") }
+    var receiptDateText by remember { mutableStateOf(ReceiptDateUtils.todayDdMmYyyy()) }
     var itemRealName by remember { mutableStateOf("") }
     var itemRealPrice by remember { mutableStateOf("") }
     var itemVisibility by remember { mutableStateOf(VisibilityMode.PUBLIC) }
@@ -486,6 +536,7 @@ fun OcrPricesAndReceiptsScreen(
                     } else {
                         val parsedReceipt = LiderReceiptOcrParser.parse(rawText)
                         receiptFolio = parsedReceipt.folioNumber.ifBlank { receiptFolio }
+                        receiptDateText = parsedReceipt.dateText.ifBlank { receiptDateText }
                         draftItems.clear()
                         parsedReceipt.items.forEach { ri ->
                             draftItems.add(
@@ -620,19 +671,24 @@ fun OcrPricesAndReceiptsScreen(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         PdfReceiptImportAndReviewPanel(
-                            onConfirmAndSaveReceipt = { store, folio, dateText, items ->
-                                val total = items.sumOf { (it.unitPriceClp * it.quantity) - it.discountClp }.coerceAtLeast(0)
+                            onConfirmAndSaveReceipt = { store, branch, folio, dateText, globalDiscountClp, items ->
+                                val total = (items.sumOf { (it.unitPriceClp * it.quantity) - it.discountClp } - globalDiscountClp).coerceAtLeast(0)
                                 val now = System.currentTimeMillis()
+                                val normalizedDate = ReceiptDateUtils.normalizeDateText(dateText)
+                                val dateMillis = ReceiptDateUtils.toEpochMillis(normalizedDate, 0L)
                                 scope.launch(Dispatchers.IO) {
                                     val receiptId = dao.insertReceipt(
                                         PastPurchaseReceiptEntity(
                                             receiptId = now,
                                             homeId = activeHomeId,
                                             storeName = store.ifBlank { "Lider" },
+                                            branchName = branch,
                                             folioOrNumber = folio.ifBlank { now.toString() },
-                                            purchaseDateText = dateText,
+                                            purchaseDateText = normalizedDate,
+                                            purchaseDateMillis = dateMillis,
                                             buyerUserId = activeUserId,
                                             realTotalClp = total,
+                                            globalDiscountClp = globalDiscountClp,
                                             updatedAtMillis = now,
                                             syncStatus = SyncState.PENDING_UPLOAD
                                         )
@@ -685,6 +741,13 @@ fun OcrPricesAndReceiptsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        OutlinedTextField(
+                            value = receiptDateText,
+                            onValueChange = { receiptDateText = it },
+                            label = { Text("Fecha (DD/MM/AAAA)") },
+                            placeholder = { Text("Ej: 19/11/2026") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = itemRealName,
@@ -766,6 +829,8 @@ fun OcrPricesAndReceiptsScreen(
                                         val listCopy = draftItems.toList()
                                         val total = listCopy.sumOf { it.realUnitPriceClp * it.quantity }
                                         val now = System.currentTimeMillis()
+                                        val normalizedDate = ReceiptDateUtils.normalizeDateText(receiptDateText)
+                                        val dateMillis = ReceiptDateUtils.toEpochMillis(normalizedDate, 0L)
                                         scope.launch(Dispatchers.IO) {
                                             val receiptId = dao.insertReceipt(
                                                 PastPurchaseReceiptEntity(
@@ -773,6 +838,8 @@ fun OcrPricesAndReceiptsScreen(
                                                     homeId = activeHomeId,
                                                     storeName = receiptStore,
                                                     folioOrNumber = receiptFolio,
+                                                    purchaseDateText = normalizedDate,
+                                                    purchaseDateMillis = dateMillis,
                                                     buyerUserId = activeUserId,
                                                     realTotalClp = total,
                                                     updatedAtMillis = now,

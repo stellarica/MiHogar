@@ -521,8 +521,17 @@ interface HogarDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReceiptItem(item: ReceiptItemEntity): Long
 
+    @Query("SELECT * FROM past_receipts WHERE receiptId = :receiptId LIMIT 1")
+    suspend fun getReceiptById(receiptId: Long): PastPurchaseReceiptEntity?
+
     @Query("SELECT * FROM past_receipts WHERE homeId = :homeId AND storeName = :storeName AND folioOrNumber = :folio LIMIT 1")
     suspend fun findReceiptByFolio(homeId: String, storeName: String, folio: String): PastPurchaseReceiptEntity?
+
+    @Query("DELETE FROM past_receipts WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND receiptId NOT IN (:keepIds)")
+    suspend fun deleteSyncedReceiptsNotIn(homeId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM past_receipts WHERE homeId = :homeId AND syncStatus = 'SYNCED'")
+    suspend fun deleteAllSyncedReceipts(homeId: String)
 
     @Query("DELETE FROM receipt_items WHERE receiptId = :receiptId")
     suspend fun deleteReceiptItemsForReceipt(receiptId: Long)
