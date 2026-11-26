@@ -1,25 +1,1703 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>MiHogar · Administración</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HogarCoreServer — Admin Dashboard v2.0</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
-    body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
-    main { max-width: 900px; margin: auto; padding: 2rem 1rem; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 1rem; }
-    article { background: #1e293b; border-radius: 12px; padding: 1rem; }
+    body { font-family: 'Inter', sans-serif; }
+    code, textarea.mono { font-family: 'JetBrains Mono', monospace; }
+    .tab-btn.active { background-color: #0284c7; color: #fff; border-color: #38bdf8; }
+    .mode-btn.active { background-color: #0284c7; color: #fff; border-color: #38bdf8; }
+    .insp-btn.active-loc { background-color: #d97706; color: #fff; border-color: #fbbf24; }
+    .insp-btn.active-sec { background-color: #0284c7; color: #fff; border-color: #38bdf8; }
+    .step-btn.active { background-color: #0ea5e9; color: #fff; border-color: #38bdf8; }
   </style>
 </head>
-<body>
-  <main>
-    <h1>Panel de administración</h1>
-    <p>Estado y CRUD del núcleo MiHogar.</p>
-    <div class="grid">
-      <article><h2>Hogares</h2><p id="homes">Sin datos</p></article>
-      <article><h2>Usuarios</h2><p id="users">Sin datos</p></article>
-      <article><h2>Persistencia</h2><p>hogar_core_data.json</p></article>
+<body class="bg-slate-950 text-slate-200 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-400 font-bold text-xs">ADM</div>
+      <div>
+        <h1 class="text-sm sm:text-base font-bold text-white">HogarCoreServer — Admin Dashboard v2.0</h1>
+        <p class="text-[11px] text-slate-400">Mover Habitaciones 3D y Almacenamientos Amarillos · Editar Stock · Usuarios con PIN</p>
+      </div>
     </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <span id="server-status-badge" class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
+        Conectando...
+      </span>
+      <select id="active-home-select" class="px-2.5 py-1.5 text-xs rounded-lg bg-slate-800 border border-slate-700 text-white focus:outline-none focus:border-sky-500"></select>
+      <button id="btn-reload-state" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+        Recargar
+      </button>
+      <button id="btn-save-server" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition">
+        Guardar Cambios (Servidor / JSON)
+      </button>
+    </div>
+  </header>
+
+  <!-- Pestañas -->
+  <nav class="bg-slate-900/70 border-b border-slate-800 px-4 py-2 flex flex-wrap gap-2">
+    <button type="button" data-tab="model3d" class="tab-btn active px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
+      1. Mover Habitaciones 3D y Almacenamientos
+    </button>
+    <button type="button" data-tab="inventory" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
+      2. Inventario de Stock (Crear y Editar)
+    </button>
+    <button type="button" data-tab="users" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
+      3. Usuarios y PIN (Primer Login)
+    </button>
+    <button type="button" data-tab="alldata" class="tab-btn px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
+      4. Editor JSON Completo
+    </button>
+  </nav>
+
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-emerald-600 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-xl"></div>
+
+  <!-- Modal de Primer Inicio de Sesión (Establecer PIN de 4 dígitos) -->
+  <div id="pin-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-5 space-y-4 shadow-2xl">
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Primer Inicio de Sesión</span>
+        <h3 id="pin-modal-title" class="text-base font-bold text-white mt-0.5">Establecer PIN de 4 Dígitos</h3>
+        <p class="text-xs text-slate-400 mt-1">Este usuario inicia sesión por primera vez y debe crear su PIN numérico de 4 dígitos para ingresar.</p>
+      </div>
+      <div class="space-y-2">
+        <label class="text-xs font-medium text-slate-300 block">Nuevo PIN (4 dígitos)</label>
+        <input id="pin-input" type="password" maxlength="4" inputmode="numeric" placeholder="Ej: 4829"
+          class="w-full px-3 py-2 text-center tracking-[0.6em] text-lg font-bold rounded-lg bg-slate-800 border border-slate-600 text-white focus:outline-none focus:border-sky-500" />
+        <p id="pin-error" class="hidden text-xs text-rose-400"></p>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button id="btn-cancel-pin" type="button" class="px-3 py-1.5 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">Cancelar</button>
+        <button id="btn-save-pin" type="button" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white">Guardar PIN</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 space-y-5">
+
+    <!-- PESTAÑA 1: MOVER HABITACIONES 3D Y ALMACENAMIENTOS AMARILLOS -->
+    <section id="tab-model3d" class="tab-panel space-y-5">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+        <!-- VISOR 3D INTERACTIVO (CLICK PARA SELECCIONAR + ARRASTRE EN 3D) -->
+        <div class="lg:col-span-7 rounded-xl bg-slate-900 border border-slate-800 overflow-hidden flex flex-col">
+          <div class="px-3.5 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="btn-mode-camera" type="button" class="mode-btn active px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 text-slate-200 font-semibold transition">
+                🎥 Rotar Cámara
+              </button>
+              <button id="btn-mode-move" type="button" class="mode-btn px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-800 text-slate-200 font-semibold transition">
+                ✋ Arrastrar Seleccionado en 3D
+              </button>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="btn-zoom-in" type="button" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200" title="Acercar">🔍+</button>
+              <button id="btn-zoom-out" type="button" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200" title="Alejar">🔍-</button>
+              <button id="btn-zoom-reset" type="button" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200" title="Centrar vista">🎯 Centrar</button>
+            </div>
+          </div>
+
+          <div id="preview-3d-container" class="w-full h-80 lg:h-[520px] bg-slate-950 cursor-grab select-none"></div>
+
+          <div class="px-3.5 py-2 border-t border-slate-800 bg-slate-900/90 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span id="hud-selection" class="font-semibold text-amber-300">Haz clic en un cuadro amarillo o habitación en el 3D para moverlo</span>
+            <span class="text-slate-400">Tip: Rueda = Zoom · Clic = Seleccionar · Shift+Arrastrar = Mover en piso 3D</span>
+          </div>
+        </div>
+
+        <!-- INSPECTOR DEDICADO DE MOVIMIENTO Y PROPIEDADES -->
+        <div class="lg:col-span-5 p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-4">
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-insp-location" type="button" class="insp-btn active-loc py-2 px-2.5 text-xs font-bold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
+              🟨 Mover Almacenamiento
+            </button>
+            <button id="btn-insp-sector" type="button" class="insp-btn py-2 px-2.5 text-xs font-bold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 transition">
+              🏠 Mover Habitación
+            </button>
+          </div>
+
+          <!-- CONTROL DE PASO PARA BOTONES DIRECCIONALES -->
+          <div class="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold text-slate-300">Paso por clic:</span>
+            <div class="flex gap-1">
+              <button type="button" data-step="0.05" class="step-btn px-2 py-1 text-[11px] rounded border border-slate-700 bg-slate-800 text-slate-200">0.05m</button>
+              <button type="button" data-step="0.1" class="step-btn active px-2 py-1 text-[11px] rounded border border-slate-700 bg-slate-800 text-slate-200">0.1m</button>
+              <button type="button" data-step="0.25" class="step-btn px-2 py-1 text-[11px] rounded border border-slate-700 bg-slate-800 text-slate-200">0.25m</button>
+              <button type="button" data-step="0.5" class="step-btn px-2 py-1 text-[11px] rounded border border-slate-700 bg-slate-800 text-slate-200">0.5m</button>
+            </div>
+          </div>
+
+          <!-- INSPECTOR DE ALMACENAMIENTO AMARILLO -->
+          <div id="inspector-location" class="space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h2 id="loc-form-title" class="text-xs font-bold text-amber-400 uppercase">Almacenamiento Amarillo</h2>
+              <button id="btn-loc-new" type="button" class="px-2 py-1 text-[11px] font-semibold rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40">
+                + Nuevo Mueble
+              </button>
+            </div>
+
+            <div>
+              <label for="loc-quick-pick" class="block text-[11px] text-slate-400 mb-1">Seleccionar Almacenamiento Rápido</label>
+              <select id="loc-quick-pick" class="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-800 border border-amber-500/40 text-white focus:outline-none focus:border-amber-400"></select>
+            </div>
+
+            <!-- Pad Direccional de Movimiento para Almacenamiento -->
+            <div class="p-3 rounded-lg bg-slate-800/60 border border-amber-500/30 space-y-2">
+              <div class="text-[11px] font-semibold text-amber-300">Mover dentro de su habitación (Relativo X, Y, Z)</div>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" data-nudge-loc="0,0,-1" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-amber-600 text-white transition">⬆️ Fondo (Z-)</button>
+                <button type="button" data-nudge-loc="0,1,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-amber-600 text-white transition">🔼 Subir (Y+)</button>
+                <button type="button" data-nudge-loc="0,0,1" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-amber-600 text-white transition">⬇️ Frente (Z+)</button>
+                <button type="button" data-nudge-loc="-1,0,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-amber-600 text-white transition">⬅️ Izq (X-)</button>
+                <button type="button" data-nudge-loc="0,-1,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-amber-600 text-white transition">🔽 Bajar (Y-)</button>
+                <button type="button" data-nudge-loc="1,0,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-amber-600 text-white transition">➡️ Der (X+)</button>
+              </div>
+              <button id="btn-loc-floor" type="button" class="w-full py-1 text-[11px] rounded bg-slate-900 hover:bg-slate-700 text-slate-300 border border-slate-700">
+                ⏬ Apoyar en el piso (Rel Y = 0)
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="loc-sector-select" class="block text-[11px] text-slate-400 mb-1">Habitación Padre</label>
+                <select id="loc-sector-select" class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white"></select>
+              </div>
+              <div>
+                <label for="loc-type" class="block text-[11px] text-slate-400 mb-1">Tipo Almacenamiento</label>
+                <select id="loc-type" class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white">
+                  <option value="AMBIENTE">AMBIENTE</option>
+                  <option value="REFRIGERADO">REFRIGERADO</option>
+                  <option value="CONGELADO">CONGELADO</option>
+                  <option value="QUIMICOS">QUIMICOS</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="loc-name" class="block text-[11px] text-slate-400 mb-1">Nombre del Mueble / Almacenamiento</label>
+              <input id="loc-name" type="text" placeholder="Ej. Refrigerador LG" class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+            </div>
+
+            <div>
+              <label for="loc-comp" class="block text-[11px] text-slate-400 mb-1">Compartimentos / Descripción</label>
+              <input id="loc-comp" type="text" placeholder="Ej. 3 bandejas + freezer" class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label for="loc-rx" class="block text-[10px] text-amber-300 mb-0.5">Rel X (m)</label>
+                <input id="loc-rx" type="number" step="0.05" value="0.2" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="loc-ry" class="block text-[10px] text-amber-300 mb-0.5">Rel Y Altura (m)</label>
+                <input id="loc-ry" type="number" step="0.05" value="0.0" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="loc-rz" class="block text-[10px] text-amber-300 mb-0.5">Rel Z (m)</label>
+                <input id="loc-rz" type="number" step="0.05" value="0.2" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label for="loc-bw" class="block text-[10px] text-slate-400 mb-0.5">Ancho (m)</label>
+                <input id="loc-bw" type="number" step="0.05" value="0.8" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="loc-bh" class="block text-[10px] text-slate-400 mb-0.5">Alto (m)</label>
+                <input id="loc-bh" type="number" step="0.05" value="1.5" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="loc-bd" class="block text-[10px] text-slate-400 mb-0.5">Fondo (m)</label>
+                <input id="loc-bd" type="number" step="0.05" value="0.6" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+            </div>
+
+            <div class="flex gap-2">
+              <button id="btn-save-loc" type="button" class="flex-1 py-2 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-500 text-white">
+                💾 Guardar Almacenamiento
+              </button>
+              <button id="btn-del-selected-loc" type="button" class="hidden px-3 py-2 text-xs font-semibold rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/40">
+                Borrar
+              </button>
+            </div>
+          </div>
+
+          <!-- INSPECTOR DE HABITACIÓN / SECTOR 3D -->
+          <div id="inspector-sector" class="hidden space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h2 id="sec-form-title" class="text-xs font-bold text-sky-400 uppercase">Habitación / Sector 3D</h2>
+              <button id="btn-sec-new" type="button" class="px-2 py-1 text-[11px] font-semibold rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/40">
+                + Nueva Habitación
+              </button>
+            </div>
+
+            <div>
+              <label for="sec-quick-pick" class="block text-[11px] text-slate-400 mb-1">Seleccionar Habitación Rápido</label>
+              <select id="sec-quick-pick" class="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-800 border border-sky-500/40 text-white focus:outline-none focus:border-sky-400"></select>
+            </div>
+
+            <!-- Pad Direccional de Movimiento para Habitación -->
+            <div class="p-3 rounded-lg bg-slate-800/60 border border-sky-500/30 space-y-2">
+              <div class="text-[11px] font-semibold text-sky-300">Mover habitación completa (sus muebles amarillos la siguen)</div>
+              <div class="grid grid-cols-3 gap-1.5">
+                <div></div>
+                <button type="button" data-nudge-sec="0,-1" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-sky-600 text-white transition">⬆️ Norte (Z-)</button>
+                <div></div>
+                <button type="button" data-nudge-sec="-1,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-sky-600 text-white transition">⬅️ Oeste (X-)</button>
+                <button type="button" data-nudge-sec="0,1" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-sky-600 text-white transition">⬇️ Sur (Z+)</button>
+                <button type="button" data-nudge-sec="1,0" class="py-1.5 text-xs font-semibold rounded bg-slate-700 hover:bg-sky-600 text-white transition">➡️ Este (X+)</button>
+              </div>
+            </div>
+
+            <div>
+              <label for="sec-name" class="block text-[11px] text-slate-400 mb-1">Nombre del Sector / Habitación</label>
+              <input id="sec-name" type="text" placeholder="Ej. Cocina" class="w-full px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label for="sec-x" class="block text-[10px] text-sky-300 mb-0.5">Pos X (m)</label>
+                <input id="sec-x" type="number" step="0.1" value="0" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="sec-z" class="block text-[10px] text-sky-300 mb-0.5">Pos Z (m)</label>
+                <input id="sec-z" type="number" step="0.1" value="0" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="sec-color" class="block text-[10px] text-slate-400 mb-0.5">Color</label>
+                <input id="sec-color" type="color" value="#4fc3f7" class="w-full h-7 rounded bg-slate-800 border border-slate-700" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label for="sec-w" class="block text-[10px] text-slate-400 mb-0.5">Ancho X (m)</label>
+                <input id="sec-w" type="number" step="0.1" value="3.0" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="sec-h" class="block text-[10px] text-slate-400 mb-0.5">Alto Y (m)</label>
+                <input id="sec-h" type="number" step="0.1" value="2.4" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+              <div>
+                <label for="sec-d" class="block text-[10px] text-slate-400 mb-0.5">Fondo Z (m)</label>
+                <input id="sec-d" type="number" step="0.1" value="3.0" class="w-full px-2 py-1 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+              </div>
+            </div>
+
+            <div class="flex gap-2">
+              <button id="btn-save-sector" type="button" class="flex-1 py-2 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white">
+                💾 Guardar Habitación
+              </button>
+              <button id="btn-del-selected-sec" type="button" class="hidden px-3 py-2 text-xs font-semibold rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/40">
+                Borrar
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- DIRECTORIO INFERIOR COMPLETO Y FILTRABLE DE HABITACIONES Y ALMACENAMIENTOS -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold text-sky-400 uppercase">Habitaciones / Sectores (<span id="sec-count">0</span>)</h3>
+            <span class="text-[11px] text-slate-400">Clic para seleccionar y mover</span>
+          </div>
+          <div id="sectors-list" class="space-y-1.5 max-h-72 overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-xs font-bold text-amber-400 uppercase">Almacenamientos Amarillos (<span id="loc-count">0</span>)</h3>
+            <div class="flex gap-2">
+              <select id="loc-filter-sector" class="px-2 py-1 text-[11px] rounded bg-slate-800 border border-slate-700 text-white"></select>
+              <input id="loc-filter-search" type="text" placeholder="Buscar mueble..." class="w-32 px-2 py-1 text-[11px] rounded bg-slate-800 border border-slate-700 text-white" />
+            </div>
+          </div>
+          <div id="locations-list" class="space-y-1.5 max-h-72 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PESTAÑA 2: INVENTARIO (CREAR, EDITAR CANTIDAD/NOMBRE/UBICACIÓN Y ELIMINAR) -->
+    <section id="tab-inventory" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5 h-fit">
+        <div class="flex items-center justify-between">
+          <h2 id="inv-form-title" class="text-sm font-bold text-white">Agregar Objeto al Stock</h2>
+          <button id="btn-inv-cancel" type="button" class="hidden text-xs text-slate-400 underline">Cancelar edición</button>
+        </div>
+        <input id="inv-name" type="text" placeholder="Nombre del objeto" class="w-full px-3 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+        <select id="inv-location" class="w-full px-3 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white"></select>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="inv-qty" type="number" step="1" value="1" placeholder="Unidades" class="px-3 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+          <select id="inv-vis" class="px-2 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white">
+            <option value="PUBLIC">Público</option>
+            <option value="HIDDEN">Oculto</option>
+            <option value="CAMOUFLAGED">Camuflado</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="inv-app-name" type="text" placeholder="Nombre aparente" class="px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+          <input id="inv-app-price" type="number" placeholder="Precio aparente ($)" class="px-2.5 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+        </div>
+        <button id="btn-save-inventory" type="button" class="w-full py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white">
+          Guardar Objeto en Stock
+        </button>
+      </div>
+
+      <div class="lg:col-span-2 p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-white">Objetos en Stock (Haz clic en Editar para modificar nombre, cantidad o ubicación)</h2>
+          <span id="inv-count" class="text-[11px] text-slate-400"></span>
+        </div>
+        <div id="inventory-list" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- PESTAÑA 3: USUARIOS -->
+    <section id="tab-users" class="tab-panel hidden grid grid-cols-1 lg:grid-cols-3 gap-5">
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5 h-fit">
+        <h2 class="text-sm font-bold text-white">Agregar Usuario</h2>
+        <input id="new-username" type="text" placeholder="username (ej. camila)" class="w-full px-3 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+        <input id="new-displayname" type="text" placeholder="Display Name" class="w-full px-3 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white" />
+        <select id="new-user-role" class="w-full px-3 py-1.5 text-xs rounded bg-slate-800 border border-slate-700 text-white">
+          <option value="MEMBER">MEMBER</option>
+          <option value="OWNER">OWNER</option>
+          <option value="READ_ONLY">READ_ONLY</option>
+        </select>
+        <button id="btn-create-user" type="button" class="w-full py-2 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white">Crear Usuario (PIN en 1er Login)</button>
+      </div>
+      <div class="lg:col-span-2 p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-white">Usuarios del Servidor</h2>
+          <span id="users-count" class="text-[11px] text-slate-400"></span>
+        </div>
+        <div id="users-list" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- PESTAÑA 4: JSON COMPLETO -->
+    <section id="tab-alldata" class="tab-panel hidden space-y-3">
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-white">Editor Directo de Datos JSON</h2>
+          <button id="btn-apply-raw-json" type="button" class="px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white">Aplicar JSON</button>
+        </div>
+        <textarea id="raw-json-editor" rows="18" class="mono w-full p-3 text-xs rounded-lg bg-slate-950 border border-slate-700 text-emerald-300"></textarea>
+      </div>
+    </section>
+
   </main>
+
+  <script>
+    const isServerMode = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+
+    let state = {
+      users: [
+        { userId: 'user_admin', username: 'admin', displayName: 'Administrador', pinHash: null, mustSetPin: true, isAdmin: true, apiToken: 'token-admin-local' },
+        { userId: 'user_2', username: 'familiar', displayName: 'Familiar', pinHash: null, mustSetPin: true, isAdmin: false, apiToken: 'token-user-2' }
+      ],
+      memberships: [
+        { userId: 'user_admin', homeId: 'depto_principal', role: 'OWNER' },
+        { userId: 'user_2', homeId: 'depto_principal', role: 'MEMBER' }
+      ],
+      homes: {
+        depto_principal: {
+          homeId: 'depto_principal',
+          name: 'Departamento Principal',
+          description: '',
+          sectors3D: [
+            { sectorId: 2, homeId: 'depto_principal', name: 'Living', posX: -4.0, posY: 0, posZ: -2.4, widthX: 3.8, heightY: 2.4, depthZ: 3.6, colorHex: 0xFF7FD4BC },
+            { sectorId: 3, homeId: 'depto_principal', name: 'Comedor', posX: -0.2, posY: 0, posZ: -2.4, widthX: 3.6, heightY: 2.4, depthZ: 3.6, colorHex: 0xFF7FD4BC },
+            { sectorId: 4, homeId: 'depto_principal', name: 'Cocina', posX: -0.2, posY: 0, posZ: -5.2, widthX: 3.2, heightY: 2.4, depthZ: 2.8, colorHex: 0xFF4FC3F7 }
+          ],
+          locations3D: [
+            { locationId: 101, homeId: 'depto_principal', sectorId: 4, name: 'Refrigerador LG', subCompartment: '3 Bandejas + Freezer', storageType: 'REFRIGERADO', relX: 0.2, relY: 0, relZ: 1.9, boxWidth: 0.72, boxHeight: 1.75, boxDepth: 0.7 },
+            { locationId: 102, homeId: 'depto_principal', sectorId: 3, name: 'Freezer Midea', subCompartment: 'Canastillo superior', storageType: 'CONGELADO', relX: 2.5, relY: 0, relZ: 2.7, boxWidth: 0.85, boxHeight: 0.85, boxDepth: 0.6 },
+            { locationId: 103, homeId: 'depto_principal', sectorId: 2, name: 'Rack de TV', subCompartment: 'Despensa auxiliar', storageType: 'AMBIENTE', relX: 0.3, relY: 0, relZ: 0.2, boxWidth: 2.0, boxHeight: 0.75, boxDepth: 0.48 }
+          ],
+          inventoryObjects: [
+            { inventoryId: 1, homeId: 'depto_principal', productId: 1, productName: 'Leche Protein 1L', locationId: 101, ownerUserId: 'user_admin', currentQuantity: 6, visibilityMode: 'PUBLIC', apparentItemName: '', apparentValueClp: 550 },
+            { inventoryId: 2, homeId: 'depto_principal', productId: 2, productName: 'Filete Merluza Apanada', locationId: 102, ownerUserId: 'user_admin', currentQuantity: 2, visibilityMode: 'PUBLIC', apparentItemName: '', apparentValueClp: 5490 }
+          ],
+          priceRecords: [],
+          pastReceipts: [],
+          purchaseRequests: []
+        }
+      }
+    };
+
+    let activeHomeId = 'depto_principal';
+    let editingSectorId = null;
+    let editingLocationId = null;
+    let editingInventoryId = null;
+    let pinModalUserId = null;
+
+    let interactionMode = 'camera'; // 'camera' | 'move'
+    let inspectorMode = 'location'; // 'location' | 'sector'
+    let nudgeStep = 0.1;
+    let silentSaveTimer = null;
+
+    function round2(n) {
+      return Math.round((Number(n) || 0) * 100) / 100;
+    }
+
+    function snap05(n) {
+      return Math.round((Number(n) || 0) * 20) / 20;
+    }
+
+    function showToast(msg, isError = false) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden', 'bg-emerald-600', 'bg-rose-600');
+      t.classList.add(isError ? 'bg-rose-600' : 'bg-emerald-600');
+      clearTimeout(t._id);
+      t._id = setTimeout(() => t.classList.add('hidden'), isError ? 4000 : 2400);
+    }
+
+    function setStatusBadge(connected, label) {
+      const badge = document.getElementById('server-status-badge');
+      badge.textContent = label;
+      badge.className = connected
+        ? 'px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300'
+        : 'px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300';
+    }
+
+    function colorIntToHex(c) {
+      if (typeof c === 'string' && c.startsWith('#')) return c;
+      const n = Number(c) & 0xFFFFFF;
+      return '#' + n.toString(16).padStart(6, '0');
+    }
+
+    function hexToColorInt(hex) {
+      if (typeof hex === 'number' && Number.isFinite(hex)) return hex >>> 0;
+      const clean = String(hex || '').trim().replace(/^#/, '');
+      if (/^[0-9a-fA-F]{6}$/.test(clean)) {
+        return ((0xFF << 24) | parseInt(clean, 16)) >>> 0;
+      }
+      if (/^[0-9a-fA-F]{8}$/.test(clean)) {
+        return parseInt(clean, 16) >>> 0;
+      }
+      return 0xFF4FC3F7;
+    }
+
+    function normalizeStateForServer(raw) {
+      const copy = JSON.parse(JSON.stringify(raw));
+      copy.users = (copy.users || []).map(u => ({
+        userId: String(u.userId),
+        username: String(u.username || '').trim().toLowerCase(),
+        displayName: String(u.displayName || '').trim(),
+        pinHash: u.pinHash ?? null,
+        mustSetPin: Boolean(u.mustSetPin || !u.pinHash),
+        isAdmin: Boolean(u.isAdmin),
+        apiToken: String(u.apiToken || '')
+      }));
+      copy.memberships = (copy.memberships || []).map(m => ({
+        userId: String(m.userId),
+        homeId: String(m.homeId),
+        role: String(m.role || 'MEMBER')
+      }));
+      const homesObj = copy.homes || {};
+      Object.keys(homesObj).forEach(hid => {
+        const h = homesObj[hid];
+        h.homeId = h.homeId || hid;
+        h.name = h.name || hid;
+        h.description = h.description || '';
+        h.sectors3D = (h.sectors3D || []).map(s => ({
+          sectorId: Number(s.sectorId),
+          homeId: s.homeId || h.homeId,
+          name: String(s.name || ''),
+          posX: Number(s.posX) || 0,
+          posY: Number(s.posY) || 0,
+          posZ: Number(s.posZ) || 0,
+          widthX: Number(s.widthX) || 1,
+          heightY: Number(s.heightY) || 2.4,
+          depthZ: Number(s.depthZ) || 1,
+          colorHex: hexToColorInt(s.colorHex),
+          updatedAtMillis: Number(s.updatedAtMillis) || Date.now()
+        }));
+        h.locations3D = (h.locations3D || []).map(loc => ({
+          locationId: Number(loc.locationId),
+          homeId: loc.homeId || h.homeId,
+          sectorId: Number(loc.sectorId),
+          name: String(loc.name || ''),
+          subCompartment: String(loc.subCompartment || 'General'),
+          storageType: String(loc.storageType || 'AMBIENTE'),
+          relX: Number(loc.relX) || 0,
+          relY: Number(loc.relY) || 0,
+          relZ: Number(loc.relZ) || 0,
+          boxWidth: Number(loc.boxWidth) || 0.8,
+          boxHeight: Number(loc.boxHeight) || 1.2,
+          boxDepth: Number(loc.boxDepth) || 0.6,
+          updatedAtMillis: Number(loc.updatedAtMillis) || Date.now()
+        }));
+        h.inventoryObjects = (h.inventoryObjects || []).map(item => ({
+          inventoryId: Number(item.inventoryId),
+          homeId: item.homeId || h.homeId,
+          productId: Number(item.productId) || Number(item.inventoryId) || Date.now(),
+          productName: String(item.productName || ''),
+          locationId: Number(item.locationId) || 0,
+          ownerUserId: String(item.ownerUserId || 'user_admin'),
+          currentQuantity: Number(item.currentQuantity) || 0,
+          minThreshold: item.minThreshold != null ? Number(item.minThreshold) : 1.0,
+          shelfHeightRatio: item.shelfHeightRatio != null ? Number(item.shelfHeightRatio) : 0.5,
+          visibilityMode: String(item.visibilityMode || 'PUBLIC'),
+          apparentItemName: item.apparentItemName ? String(item.apparentItemName) : null,
+          apparentValueClp: item.apparentValueClp != null && item.apparentValueClp !== '' ? Number(item.apparentValueClp) : null,
+          updatedAtMillis: Number(item.updatedAtMillis) || Date.now()
+        }));
+        h.priceRecords = h.priceRecords || [];
+        h.pastReceipts = h.pastReceipts || [];
+        h.purchaseRequests = h.purchaseRequests || [];
+      });
+      copy.homes = homesObj;
+      return copy;
+    }
+
+    async function apiRequest(url, options = {}) {
+      const res = await fetch(url, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+      if (!res.ok) {
+        const errMsg = (data && data.error) || (data && data.message) || `Error HTTP ${res.status}`;
+        throw new Error(errMsg);
+      }
+      return data;
+    }
+
+    async function loadStateFromServer(silent = false) {
+      if (!isServerMode) {
+        setStatusBadge(false, 'Vista Previa Offline (file://)');
+        ensureInitialSelection();
+        renderAll();
+        return;
+      }
+      try {
+        const remote = await apiRequest('/api/v1/admin/state', { method: 'GET' });
+        state = remote;
+        const homeIds = Object.keys(state.homes || {});
+        if (homeIds.length && !state.homes[activeHomeId]) {
+          activeHomeId = homeIds[0];
+        }
+        setStatusBadge(true, 'Servidor Conectado · Guardado Automático');
+        ensureInitialSelection();
+        renderAll();
+        if (!silent) showToast('Estado recargado desde el servidor.');
+      } catch (err) {
+        setStatusBadge(false, 'Sin conexión al servidor');
+        showToast(`No se pudo cargar desde el servidor: ${err.message}`, true);
+        ensureInitialSelection();
+        renderAll();
+      }
+    }
+
+    async function saveFullStateToServer(successMsg) {
+      if (!isServerMode) {
+        renderAll();
+        if (successMsg) showToast(successMsg + ' (solo local)');
+        return true;
+      }
+      try {
+        const normalized = normalizeStateForServer(state);
+        await apiRequest('/api/v1/admin/state', {
+          method: 'PUT',
+          body: JSON.stringify(normalized)
+        });
+        await loadStateFromServer(true);
+        if (successMsg) showToast(successMsg);
+        return true;
+      } catch (err) {
+        showToast(`Error guardando en servidor: ${err.message}`, true);
+        await loadStateFromServer(true);
+        return false;
+      }
+    }
+
+    async function persistStateSilent(toastMsg = null) {
+      document.getElementById('raw-json-editor').value = JSON.stringify(state, null, 2);
+      if (!isServerMode) {
+        if (toastMsg) showToast(toastMsg + ' (local)');
+        return true;
+      }
+      try {
+        setStatusBadge(true, 'Guardando...');
+        const normalized = normalizeStateForServer(state);
+        await apiRequest('/api/v1/admin/state', {
+          method: 'PUT',
+          body: JSON.stringify(normalized)
+        });
+        setStatusBadge(true, 'Servidor Conectado · Guardado ✓');
+        if (toastMsg) showToast(toastMsg);
+        return true;
+      } catch (err) {
+        setStatusBadge(false, 'Error al guardar');
+        showToast(`Error guardando: ${err.message}`, true);
+        return false;
+      }
+    }
+
+    function scheduleSilentSave() {
+      clearTimeout(silentSaveTimer);
+      silentSaveTimer = setTimeout(() => { persistStateSilent(); }, 450);
+    }
+
+    function getActiveHome() {
+      const homes = state.homes || {};
+      if (!homes[activeHomeId]) {
+        const first = Object.keys(homes)[0];
+        if (first) activeHomeId = first;
+      }
+      return homes[activeHomeId] || {
+        homeId: activeHomeId,
+        name: 'Sin hogar',
+        sectors3D: [],
+        locations3D: [],
+        inventoryObjects: [],
+        priceRecords: [],
+        pastReceipts: [],
+        purchaseRequests: []
+      };
+    }
+
+    function ensureInitialSelection() {
+      const home = getActiveHome();
+      if (editingLocationId && !(home.locations3D || []).some(l => l.locationId === editingLocationId)) {
+        editingLocationId = null;
+      }
+      if (editingSectorId && !(home.sectors3D || []).some(s => s.sectorId === editingSectorId)) {
+        editingSectorId = null;
+      }
+      if (!editingLocationId && (home.locations3D || []).length > 0) {
+        editingLocationId = home.locations3D[0].locationId;
+      }
+      if (!editingSectorId && (home.sectors3D || []).length > 0) {
+        editingSectorId = home.sectors3D[0].sectorId;
+      }
+    }
+
+    // Pestañas principales
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+        const tab = btn.getAttribute('data-tab');
+        document.getElementById(`tab-${tab}`).classList.remove('hidden');
+        if (tab === 'model3d') setTimeout(() => { resize3D(); rebuild3DScene(); }, 60);
+      });
+    });
+
+    // Selector de hogar
+    const homeSelect = document.getElementById('active-home-select');
+    homeSelect.addEventListener('change', () => {
+      activeHomeId = homeSelect.value;
+      editingSectorId = null;
+      editingLocationId = null;
+      editingInventoryId = null;
+      ensureInitialSelection();
+      renderAll();
+    });
+
+    document.getElementById('btn-reload-state').addEventListener('click', () => {
+      loadStateFromServer(false);
+    });
+
+    function renderHomeSelector() {
+      homeSelect.innerHTML = '';
+      Object.values(state.homes || {}).forEach(h => {
+        const o = document.createElement('option');
+        o.value = h.homeId; o.textContent = `Hogar: ${h.name}`; o.selected = h.homeId === activeHomeId;
+        homeSelect.appendChild(o);
+      });
+    }
+
+    // Modo cámara vs arrastrar 3D & modo inspector
+    function setInteractionMode(mode) {
+      interactionMode = mode;
+      document.getElementById('btn-mode-camera').classList.toggle('active', mode === 'camera');
+      document.getElementById('btn-mode-move').classList.toggle('active', mode === 'move');
+      previewContainer.style.cursor = mode === 'move' ? 'move' : 'grab';
+    }
+    document.getElementById('btn-mode-camera').addEventListener('click', () => setInteractionMode('camera'));
+    document.getElementById('btn-mode-move').addEventListener('click', () => setInteractionMode('move'));
+
+    function setInspectorMode(mode) {
+      inspectorMode = mode;
+      const locBtn = document.getElementById('btn-insp-location');
+      const secBtn = document.getElementById('btn-insp-sector');
+      locBtn.classList.toggle('active-loc', mode === 'location');
+      secBtn.classList.toggle('active-sec', mode === 'sector');
+      document.getElementById('inspector-location').classList.toggle('hidden', mode !== 'location');
+      document.getElementById('inspector-sector').classList.toggle('hidden', mode !== 'sector');
+      updateHud();
+      rebuild3DScene();
+    }
+    document.getElementById('btn-insp-location').addEventListener('click', () => setInspectorMode('location'));
+    document.getElementById('btn-insp-sector').addEventListener('click', () => setInspectorMode('sector'));
+
+    document.querySelectorAll('.step-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.step-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        nudgeStep = parseFloat(btn.getAttribute('data-step')) || 0.1;
+      });
+    });
+
+    function updateHud() {
+      const home = getActiveHome();
+      const hud = document.getElementById('hud-selection');
+      if (inspectorMode === 'location' && editingLocationId != null) {
+        const loc = (home.locations3D || []).find(l => l.locationId === editingLocationId);
+        const sec = loc ? (home.sectors3D || []).find(s => s.sectorId === loc.sectorId) : null;
+        if (loc) {
+          hud.textContent = `🟨 ${loc.name} [${sec ? sec.name : 'Sin sector'}] · Rel(${round2(loc.relX)}, ${round2(loc.relY)}, ${round2(loc.relZ)})`;
+          return;
+        }
+      }
+      if (inspectorMode === 'sector' && editingSectorId != null) {
+        const sec = (home.sectors3D || []).find(s => s.sectorId === editingSectorId);
+        if (sec) {
+          hud.textContent = `🏠 ${sec.name} · Pos(${round2(sec.posX)}, ${round2(sec.posZ)}) · ${round2(sec.widthX)}x${round2(sec.depthZ)}m`;
+          return;
+        }
+      }
+      hud.textContent = 'Haz clic en un cuadro amarillo o habitación en el 3D para moverlo';
+    }
+
+    function populateLocationForm(loc) {
+      if (!loc) return;
+      editingLocationId = loc.locationId;
+      document.getElementById('loc-form-title').textContent = `Moviendo: ${loc.name}`;
+      document.getElementById('loc-sector-select').value = loc.sectorId;
+      document.getElementById('loc-type').value = loc.storageType || 'AMBIENTE';
+      document.getElementById('loc-name').value = loc.name;
+      document.getElementById('loc-comp').value = loc.subCompartment || '';
+      document.getElementById('loc-rx').value = round2(loc.relX);
+      document.getElementById('loc-ry').value = round2(loc.relY);
+      document.getElementById('loc-rz').value = round2(loc.relZ);
+      document.getElementById('loc-bw').value = round2(loc.boxWidth);
+      document.getElementById('loc-bh').value = round2(loc.boxHeight);
+      document.getElementById('loc-bd').value = round2(loc.boxDepth);
+      document.getElementById('loc-quick-pick').value = String(loc.locationId);
+      document.getElementById('btn-del-selected-loc').classList.remove('hidden');
+    }
+
+    function populateSectorForm(sec) {
+      if (!sec) return;
+      editingSectorId = sec.sectorId;
+      document.getElementById('sec-form-title').textContent = `Moviendo: ${sec.name}`;
+      document.getElementById('sec-name').value = sec.name;
+      document.getElementById('sec-x').value = round2(sec.posX);
+      document.getElementById('sec-z').value = round2(sec.posZ);
+      document.getElementById('sec-w').value = round2(sec.widthX);
+      document.getElementById('sec-h').value = round2(sec.heightY);
+      document.getElementById('sec-d').value = round2(sec.depthZ);
+      document.getElementById('sec-color').value = colorIntToHex(sec.colorHex);
+      document.getElementById('sec-quick-pick').value = String(sec.sectorId);
+      document.getElementById('btn-del-selected-sec').classList.remove('hidden');
+    }
+
+    function selectLocation(locationId, switchTab = true) {
+      const home = getActiveHome();
+      const loc = (home.locations3D || []).find(l => l.locationId === Number(locationId));
+      if (!loc) return;
+      populateLocationForm(loc);
+      if (switchTab) setInspectorMode('location');
+      else { updateHud(); rebuild3DScene(); }
+      renderSectorsAndLocations();
+    }
+
+    function selectSector(sectorId, switchTab = true) {
+      const home = getActiveHome();
+      const sec = (home.sectors3D || []).find(s => s.sectorId === Number(sectorId));
+      if (!sec) return;
+      populateSectorForm(sec);
+      if (switchTab) setInspectorMode('sector');
+      else { updateHud(); rebuild3DScene(); }
+      renderSectorsAndLocations();
+    }
+
+    // 1. THREE.JS: RAYCAST CLICK-TO-SELECT + ARRASTRE EN PISO 3D + ZOOM
+    const previewContainer = document.getElementById('preview-3d-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+    const camera = new THREE.PerspectiveCamera(45, 1.6, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    previewContainer.appendChild(renderer.domElement);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+    const dl = new THREE.DirectionalLight(0xffffff, 0.75);
+    dl.position.set(8, 15, 10);
+    scene.add(dl);
+    scene.add(new THREE.GridHelper(24, 24, 0x334155, 0x1e293b));
+    const dynamicGroup = new THREE.Group();
+    scene.add(dynamicGroup);
+
+    let sectorMeshes = [];
+    let locationMeshes = [];
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    let camTheta = 0.65, camPhi = 0.9, camRadius = 15.0;
+    let draggingCamera = false, dragTarget = null;
+    let prevX = 0, prevY = 0, downX = 0, downY = 0, movedPx = 0;
+
+    function getPointerNdc(e) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function raycastFloorAt(e, planeY) {
+      getPointerNdc(e);
+      raycaster.setFromCamera(pointerNdc, camera);
+      dragPlane.constant = -planeY;
+      const pt = new THREE.Vector3();
+      return raycaster.ray.intersectPlane(dragPlane, pt) ? pt : null;
+    }
+
+    function pick3DObject(e) {
+      getPointerNdc(e);
+      raycaster.setFromCamera(pointerNdc, camera);
+      // Priorizar almacenamientos amarillos para poder seleccionarlos dentro de las habitaciones
+      const locHits = raycaster.intersectObjects(locationMeshes, false);
+      if (locHits.length > 0) return locHits[0];
+      const secHits = raycaster.intersectObjects(sectorMeshes, false);
+      if (secHits.length > 0) return secHits[0];
+      return null;
+    }
+
+    previewContainer.addEventListener('pointerdown', e => {
+      downX = e.clientX; downY = e.clientY;
+      prevX = e.clientX; prevY = e.clientY;
+      movedPx = 0;
+
+      const wantMove = interactionMode === 'move' || e.shiftKey;
+      if (wantMove) {
+        const hit = pick3DObject(e);
+        const home = getActiveHome();
+        if (hit && hit.object && hit.object.userData) {
+          const { kind, id } = hit.object.userData;
+          if (kind === 'location') selectLocation(id, true);
+          else selectSector(id, true);
+        }
+
+        if (inspectorMode === 'location' && editingLocationId != null) {
+          const loc = (home.locations3D || []).find(l => l.locationId === editingLocationId);
+          const parent = loc ? (home.sectors3D || []).find(s => s.sectorId === loc.sectorId) : null;
+          if (loc && parent) {
+            const planeY = (parent.posY || 0) + (loc.relY || 0);
+            const hitPt = raycastFloorAt(e, planeY);
+            if (hitPt) {
+              dragTarget = { kind: 'location', id: loc.locationId, planeY, startPt: hitPt, origX: loc.relX || 0, origZ: loc.relZ || 0 };
+              previewContainer.style.cursor = 'grabbing';
+              return;
+            }
+          }
+        } else if (inspectorMode === 'sector' && editingSectorId != null) {
+          const sec = (home.sectors3D || []).find(s => s.sectorId === editingSectorId);
+          if (sec) {
+            const planeY = sec.posY || 0;
+            const hitPt = raycastFloorAt(e, planeY);
+            if (hitPt) {
+              dragTarget = { kind: 'sector', id: sec.sectorId, planeY, startPt: hitPt, origX: sec.posX || 0, origZ: sec.posZ || 0 };
+              previewContainer.style.cursor = 'grabbing';
+              return;
+            }
+          }
+        }
+      }
+
+      draggingCamera = true;
+    });
+
+    window.addEventListener('pointermove', e => {
+      movedPx += Math.hypot(e.clientX - prevX, e.clientY - prevY);
+
+      if (dragTarget) {
+        const pt = raycastFloorAt(e, dragTarget.planeY);
+        if (pt) {
+          const dx = pt.x - dragTarget.startPt.x;
+          const dz = pt.z - dragTarget.startPt.z;
+          const home = getActiveHome();
+          if (dragTarget.kind === 'location') {
+            const loc = (home.locations3D || []).find(l => l.locationId === dragTarget.id);
+            if (loc) {
+              loc.relX = snap05(dragTarget.origX + dx);
+              loc.relZ = snap05(dragTarget.origZ + dz);
+              loc.updatedAtMillis = Date.now();
+              document.getElementById('loc-rx').value = round2(loc.relX);
+              document.getElementById('loc-rz').value = round2(loc.relZ);
+              updateHud();
+              rebuild3DScene();
+            }
+          } else {
+            const sec = (home.sectors3D || []).find(s => s.sectorId === dragTarget.id);
+            if (sec) {
+              sec.posX = snap05(dragTarget.origX + dx);
+              sec.posZ = snap05(dragTarget.origZ + dz);
+              sec.updatedAtMillis = Date.now();
+              document.getElementById('sec-x').value = round2(sec.posX);
+              document.getElementById('sec-z').value = round2(sec.posZ);
+              updateHud();
+              rebuild3DScene();
+            }
+          }
+        }
+        prevX = e.clientX; prevY = e.clientY;
+        return;
+      }
+
+      if (!draggingCamera) return;
+      camTheta -= (e.clientX - prevX) * 0.008;
+      camPhi = Math.max(0.2, Math.min(1.45, camPhi - (e.clientY - prevY) * 0.008));
+      prevX = e.clientX; prevY = e.clientY;
+    });
+
+    window.addEventListener('pointerup', e => {
+      if (dragTarget) {
+        dragTarget = null;
+        previewContainer.style.cursor = interactionMode === 'move' ? 'move' : 'grab';
+        renderSectorsAndLocations();
+        persistStateSilent('Posición actualizada y guardada.');
+        return;
+      }
+      if (draggingCamera) {
+        draggingCamera = false;
+        if (movedPx < 5 && e.target === renderer.domElement) {
+          const hit = pick3DObject(e);
+          if (hit && hit.object && hit.object.userData) {
+            const { kind, id } = hit.object.userData;
+            if (kind === 'location') selectLocation(id, true);
+            else selectSector(id, true);
+          }
+        }
+      }
+    });
+
+    previewContainer.addEventListener('wheel', e => {
+      e.preventDefault();
+      camRadius = Math.max(4, Math.min(32, camRadius + e.deltaY * 0.01));
+    }, { passive: false });
+
+    document.getElementById('btn-zoom-in').addEventListener('click', () => { camRadius = Math.max(4, camRadius - 2); });
+    document.getElementById('btn-zoom-out').addEventListener('click', () => { camRadius = Math.min(32, camRadius + 2); });
+    document.getElementById('btn-zoom-reset').addEventListener('click', () => { camTheta = 0.65; camPhi = 0.9; camRadius = 15.0; });
+
+    function resize3D() {
+      const w = previewContainer.clientWidth || 500;
+      const h = previewContainer.clientHeight || 360;
+      camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+    }
+
+    function rebuild3DScene() {
+      while (dynamicGroup.children.length) dynamicGroup.remove(dynamicGroup.children[0]);
+      sectorMeshes = [];
+      locationMeshes = [];
+
+      const home = getActiveHome();
+      const sectorMap = {};
+      const selectedLoc = inspectorMode === 'location' && editingLocationId != null
+        ? (home.locations3D || []).find(l => l.locationId === editingLocationId)
+        : null;
+
+      (home.sectors3D || []).forEach(s => {
+        sectorMap[s.sectorId] = s;
+        const isSecSelected = inspectorMode === 'sector' && editingSectorId === s.sectorId;
+        const isParentOfSelectedLoc = selectedLoc && selectedLoc.sectorId === s.sectorId;
+
+        const geo = new THREE.BoxGeometry(s.widthX, s.heightY, s.depthZ);
+        const mat = new THREE.MeshLambertMaterial({
+          color: colorIntToHex(s.colorHex),
+          transparent: true,
+          opacity: isSecSelected ? 0.42 : (isParentOfSelectedLoc ? 0.30 : 0.20)
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(s.posX + s.widthX / 2, s.posY + s.heightY / 2, s.posZ + s.depthZ / 2);
+        mesh.userData = { kind: 'sector', id: s.sectorId };
+
+        const edgeColor = isSecSelected ? 0x22d3ee : (isParentOfSelectedLoc ? 0xfbbf24 : 0x38bdf8);
+        mesh.add(new THREE.LineSegments(
+          new THREE.EdgesGeometry(geo),
+          new THREE.LineBasicMaterial({ color: edgeColor, transparent: true, opacity: isSecSelected || isParentOfSelectedLoc ? 0.95 : 0.55 })
+        ));
+        dynamicGroup.add(mesh);
+        sectorMeshes.push(mesh);
+      });
+
+      // Almacenamientos amarillos posicionados relativo a su sector padre
+      (home.locations3D || []).forEach(loc => {
+        const parent = sectorMap[loc.sectorId];
+        if (!parent) return;
+        const isLocSelected = inspectorMode === 'location' && editingLocationId === loc.locationId;
+        const bw = loc.boxWidth || 0.8;
+        const bh = loc.boxHeight || 1.2;
+        const bd = loc.boxDepth || 0.6;
+
+        const geo = new THREE.BoxGeometry(bw, bh, bd);
+        const mat = new THREE.MeshPhongMaterial({
+          color: isLocSelected ? 0xfde047 : 0xfbbf24,
+          emissive: isLocSelected ? 0x854d0e : 0x000000,
+          transparent: true,
+          opacity: isLocSelected ? 0.98 : 0.86
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(
+          parent.posX + (loc.relX || 0) + bw / 2,
+          parent.posY + (loc.relY || 0) + bh / 2,
+          parent.posZ + (loc.relZ || 0) + bd / 2
+        );
+        mesh.userData = { kind: 'location', id: loc.locationId };
+        mesh.add(new THREE.LineSegments(
+          new THREE.EdgesGeometry(geo),
+          new THREE.LineBasicMaterial({ color: isLocSelected ? 0x22c55e : 0xffffff })
+        ));
+        dynamicGroup.add(mesh);
+        locationMeshes.push(mesh);
+      });
+    }
+
+    // Pad Direccional para Almacenamientos y Habitaciones
+    document.querySelectorAll('[data-nudge-loc]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [sx, sy, sz] = btn.getAttribute('data-nudge-loc').split(',').map(Number);
+        const rx = round2((parseFloat(document.getElementById('loc-rx').value) || 0) + sx * nudgeStep);
+        const ry = Math.max(0, round2((parseFloat(document.getElementById('loc-ry').value) || 0) + sy * nudgeStep));
+        const rz = round2((parseFloat(document.getElementById('loc-rz').value) || 0) + sz * nudgeStep);
+        document.getElementById('loc-rx').value = rx;
+        document.getElementById('loc-ry').value = ry;
+        document.getElementById('loc-rz').value = rz;
+        applyLiveLocationInputs();
+      });
+    });
+
+    document.getElementById('btn-loc-floor').addEventListener('click', () => {
+      document.getElementById('loc-ry').value = 0;
+      applyLiveLocationInputs();
+    });
+
+    document.querySelectorAll('[data-nudge-sec]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const [sx, sz] = btn.getAttribute('data-nudge-sec').split(',').map(Number);
+        const px = round2((parseFloat(document.getElementById('sec-x').value) || 0) + sx * nudgeStep);
+        const pz = round2((parseFloat(document.getElementById('sec-z').value) || 0) + sz * nudgeStep);
+        document.getElementById('sec-x').value = px;
+        document.getElementById('sec-z').value = pz;
+        applyLiveSectorInputs();
+      });
+    });
+
+    function applyLiveLocationInputs() {
+      const home = getActiveHome();
+      if (editingLocationId == null) return;
+      const loc = (home.locations3D || []).find(l => l.locationId === editingLocationId);
+      if (!loc) return;
+      loc.sectorId = Number(document.getElementById('loc-sector-select').value) || loc.sectorId;
+      loc.storageType = document.getElementById('loc-type').value;
+      loc.relX = parseFloat(document.getElementById('loc-rx').value) || 0;
+      loc.relY = parseFloat(document.getElementById('loc-ry').value) || 0;
+      loc.relZ = parseFloat(document.getElementById('loc-rz').value) || 0;
+      loc.boxWidth = Math.max(0.15, parseFloat(document.getElementById('loc-bw').value) || 0.8);
+      loc.boxHeight = Math.max(0.15, parseFloat(document.getElementById('loc-bh').value) || 1.2);
+      loc.boxDepth = Math.max(0.15, parseFloat(document.getElementById('loc-bd').value) || 0.6);
+      loc.updatedAtMillis = Date.now();
+      updateHud();
+      rebuild3DScene();
+      scheduleSilentSave();
+    }
+
+    function applyLiveSectorInputs() {
+      const home = getActiveHome();
+      if (editingSectorId == null) return;
+      const sec = (home.sectors3D || []).find(s => s.sectorId === editingSectorId);
+      if (!sec) return;
+      sec.posX = parseFloat(document.getElementById('sec-x').value) || 0;
+      sec.posZ = parseFloat(document.getElementById('sec-z').value) || 0;
+      sec.widthX = Math.max(0.5, parseFloat(document.getElementById('sec-w').value) || 2);
+      sec.heightY = Math.max(0.5, parseFloat(document.getElementById('sec-h').value) || 2.4);
+      sec.depthZ = Math.max(0.5, parseFloat(document.getElementById('sec-d').value) || 2);
+      sec.colorHex = hexToColorInt(document.getElementById('sec-color').value);
+      sec.updatedAtMillis = Date.now();
+      updateHud();
+      rebuild3DScene();
+      scheduleSilentSave();
+    }
+
+    ['loc-rx', 'loc-ry', 'loc-rz', 'loc-bw', 'loc-bh', 'loc-bd', 'loc-sector-select', 'loc-type'].forEach(id => {
+      document.getElementById(id).addEventListener('input', applyLiveLocationInputs);
+      document.getElementById(id).addEventListener('change', applyLiveLocationInputs);
+    });
+    ['sec-x', 'sec-z', 'sec-w', 'sec-h', 'sec-d', 'sec-color'].forEach(id => {
+      document.getElementById(id).addEventListener('input', applyLiveSectorInputs);
+      document.getElementById(id).addEventListener('change', applyLiveSectorInputs);
+    });
+
+    document.getElementById('loc-quick-pick').addEventListener('change', e => {
+      const val = Number(e.target.value);
+      if (val) selectLocation(val, true);
+    });
+    document.getElementById('sec-quick-pick').addEventListener('change', e => {
+      const val = Number(e.target.value);
+      if (val) selectSector(val, true);
+    });
+    document.getElementById('loc-filter-sector').addEventListener('change', renderSectorsAndLocations);
+    document.getElementById('loc-filter-search').addEventListener('input', renderSectorsAndLocations);
+
+    function renderSectorsAndLocations() {
+      const home = getActiveHome();
+      const sectors = home.sectors3D || [];
+      const locations = home.locations3D || [];
+
+      document.getElementById('sec-count').textContent = sectors.length;
+      document.getElementById('loc-count').textContent = locations.length;
+
+      // Poblar selects de sectores
+      const lSelect = document.getElementById('loc-sector-select');
+      const prevSecVal = lSelect.value;
+      lSelect.innerHTML = '';
+
+      const secQuick = document.getElementById('sec-quick-pick');
+      secQuick.innerHTML = '';
+
+      const filterSec = document.getElementById('loc-filter-sector');
+      const prevFilterVal = filterSec.value || 'ALL';
+      filterSec.innerHTML = '<option value="ALL">Todas las habitaciones</option>';
+
+      const sList = document.getElementById('sectors-list');
+      sList.innerHTML = '';
+
+      sectors.forEach(s => {
+        const o1 = document.createElement('option');
+        o1.value = s.sectorId; o1.textContent = s.name;
+        lSelect.appendChild(o1);
+
+        const o2 = document.createElement('option');
+        o2.value = s.sectorId; o2.textContent = `${s.name} (X:${round2(s.posX)}, Z:${round2(s.posZ)})`;
+        secQuick.appendChild(o2);
+
+        const o3 = document.createElement('option');
+        o3.value = String(s.sectorId); o3.textContent = s.name;
+        filterSec.appendChild(o3);
+
+        const isSel = inspectorMode === 'sector' && editingSectorId === s.sectorId;
+        const row = document.createElement('div');
+        row.className = `p-2 rounded-lg border flex items-center justify-between gap-2 text-xs ${
+          isSel ? 'bg-sky-900/40 border-sky-400' : 'bg-slate-800/80 border-slate-700'
+        }`;
+        row.innerHTML = `
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-3 h-3 rounded-sm shrink-0 border border-white/30" style="background:${colorIntToHex(s.colorHex)}"></span>
+            <div class="truncate">
+              <div class="font-semibold text-white truncate">${s.name}</div>
+              <div class="text-[11px] text-slate-400">Pos(${round2(s.posX)}, ${round2(s.posZ)}) · ${round2(s.widthX)}x${round2(s.depthZ)}m</div>
+            </div>
+          </div>
+          <div class="flex gap-1.5 shrink-0">
+            <button type="button" data-edit-sec="${s.sectorId}" class="px-2 py-1 text-[11px] font-semibold rounded bg-sky-600 hover:bg-sky-500 text-white">Mover</button>
+            <button type="button" data-del-sec="${s.sectorId}" class="px-2 py-1 text-[11px] rounded bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30">Borrar</button>
+          </div>
+        `;
+        sList.appendChild(row);
+      });
+
+      if (editingSectorId != null) secQuick.value = String(editingSectorId);
+      if (prevSecVal && sectors.some(s => String(s.sectorId) === prevSecVal)) lSelect.value = prevSecVal;
+      filterSec.value = (prevFilterVal === 'ALL' || sectors.some(s => String(s.sectorId) === prevFilterVal)) ? prevFilterVal : 'ALL';
+
+      sList.querySelectorAll('[data-edit-sec]').forEach(b => b.addEventListener('click', () => {
+        selectSector(Number(b.getAttribute('data-edit-sec')), true);
+      }));
+
+      sList.querySelectorAll('[data-del-sec]').forEach(b => b.addEventListener('click', async () => {
+        await deleteSectorById(Number(b.getAttribute('data-del-sec')));
+      }));
+
+      // Poblar quick-pick de almacenamientos y lista filtrada
+      const locQuick = document.getElementById('loc-quick-pick');
+      locQuick.innerHTML = '';
+      locations.forEach(loc => {
+        const sec = sectors.find(s => s.sectorId === loc.sectorId);
+        const o = document.createElement('option');
+        o.value = loc.locationId;
+        o.textContent = `[${sec ? sec.name : '?'}] ${loc.name} (${round2(loc.relX)}, ${round2(loc.relY)}, ${round2(loc.relZ)})`;
+        locQuick.appendChild(o);
+      });
+      if (editingLocationId != null) locQuick.value = String(editingLocationId);
+
+      const selectedFilterSec = filterSec.value;
+      const searchQ = (document.getElementById('loc-filter-search').value || '').trim().toLowerCase();
+      const filteredLocations = locations.filter(loc => {
+        if (selectedFilterSec !== 'ALL' && String(loc.sectorId) !== selectedFilterSec) return false;
+        if (searchQ && !loc.name.toLowerCase().includes(searchQ)) return false;
+        return true;
+      });
+
+      const lList = document.getElementById('locations-list');
+      lList.innerHTML = '';
+      filteredLocations.forEach(loc => {
+        const sec = sectors.find(s => s.sectorId === loc.sectorId);
+        const isSel = inspectorMode === 'location' && editingLocationId === loc.locationId;
+        const row = document.createElement('div');
+        row.className = `p-2 rounded-lg border flex items-center justify-between gap-2 text-xs ${
+          isSel ? 'bg-amber-900/30 border-amber-400' : 'bg-slate-800/80 border-slate-700'
+        }`;
+        row.innerHTML = `
+          <div class="min-w-0">
+            <div class="font-semibold text-amber-300 truncate">${loc.name} <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700 text-slate-200 ml-1">${sec ? sec.name : 'Sin sector'}</span></div>
+            <div class="text-[11px] text-slate-400">Rel(${round2(loc.relX)}, ${round2(loc.relY)}, ${round2(loc.relZ)}) · ${round2(loc.boxWidth)}x${round2(loc.boxHeight)}x${round2(loc.boxDepth)}m</div>
+          </div>
+          <div class="flex gap-1.5 shrink-0">
+            <button type="button" data-edit-loc="${loc.locationId}" class="px-2.5 py-1 text-[11px] font-semibold rounded bg-amber-600 hover:bg-amber-500 text-white">Mover</button>
+            <button type="button" data-del-loc="${loc.locationId}" class="px-2 py-1 text-[11px] rounded bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/30">Borrar</button>
+          </div>
+        `;
+        lList.appendChild(row);
+      });
+
+      lList.querySelectorAll('[data-edit-loc]').forEach(b => b.addEventListener('click', () => {
+        selectLocation(Number(b.getAttribute('data-edit-loc')), true);
+      }));
+
+      lList.querySelectorAll('[data-del-loc]').forEach(b => b.addEventListener('click', async () => {
+        await deleteLocationById(Number(b.getAttribute('data-del-loc')));
+      }));
+    }
+
+    async function deleteSectorById(sid) {
+      const home = getActiveHome();
+      const removedLocIds = new Set((home.locations3D || []).filter(l => l.sectorId === sid).map(l => l.locationId));
+      home.sectors3D = (home.sectors3D || []).filter(x => x.sectorId !== sid);
+      home.locations3D = (home.locations3D || []).filter(l => l.sectorId !== sid);
+      home.inventoryObjects = (home.inventoryObjects || []).filter(i => !removedLocIds.has(i.locationId));
+      if (editingSectorId === sid) editingSectorId = null;
+      if (removedLocIds.has(editingLocationId)) editingLocationId = null;
+      await saveFullStateToServer('Habitación y sus almacenamientos eliminados.');
+    }
+
+    async function deleteLocationById(lid) {
+      const home = getActiveHome();
+      home.locations3D = (home.locations3D || []).filter(x => x.locationId !== lid);
+      home.inventoryObjects = (home.inventoryObjects || []).filter(i => i.locationId !== lid);
+      if (editingLocationId === lid) editingLocationId = null;
+      await saveFullStateToServer('Almacenamiento eliminado.');
+    }
+
+    document.getElementById('btn-del-selected-loc').addEventListener('click', async () => {
+      if (editingLocationId != null) await deleteLocationById(editingLocationId);
+    });
+    document.getElementById('btn-del-selected-sec').addEventListener('click', async () => {
+      if (editingSectorId != null) await deleteSectorById(editingSectorId);
+    });
+
+    document.getElementById('btn-sec-new').addEventListener('click', () => {
+      editingSectorId = null;
+      document.getElementById('sec-form-title').textContent = 'Nueva Habitación / Sector 3D';
+      document.getElementById('sec-name').value = '';
+      document.getElementById('sec-x').value = '0';
+      document.getElementById('sec-z').value = '0';
+      document.getElementById('sec-w').value = '3.0';
+      document.getElementById('sec-h').value = '2.4';
+      document.getElementById('sec-d').value = '3.0';
+      document.getElementById('btn-del-selected-sec').classList.add('hidden');
+      updateHud();
+      rebuild3DScene();
+    });
+
+    document.getElementById('btn-save-sector').addEventListener('click', async () => {
+      const home = getActiveHome();
+      const name = document.getElementById('sec-name').value.trim();
+      if (!name) { showToast('Ingresa el nombre del sector.', true); return; }
+      const newId = editingSectorId || Date.now();
+      const obj = {
+        sectorId: newId,
+        homeId: activeHomeId,
+        name,
+        posX: parseFloat(document.getElementById('sec-x').value) || 0,
+        posY: 0,
+        posZ: parseFloat(document.getElementById('sec-z').value) || 0,
+        widthX: Math.max(0.5, parseFloat(document.getElementById('sec-w').value) || 2),
+        heightY: Math.max(0.5, parseFloat(document.getElementById('sec-h').value) || 2.4),
+        depthZ: Math.max(0.5, parseFloat(document.getElementById('sec-d').value) || 2),
+        colorHex: hexToColorInt(document.getElementById('sec-color').value),
+        updatedAtMillis: Date.now()
+      };
+      home.sectors3D = home.sectors3D || [];
+      const idx = home.sectors3D.findIndex(x => x.sectorId === obj.sectorId);
+      if (idx >= 0) home.sectors3D[idx] = obj; else home.sectors3D.push(obj);
+      editingSectorId = obj.sectorId;
+      await saveFullStateToServer(`Habitación "${name}" guardada.`);
+    });
+
+    document.getElementById('btn-loc-new').addEventListener('click', () => {
+      editingLocationId = null;
+      document.getElementById('loc-form-title').textContent = 'Nuevo Almacenamiento Amarillo';
+      document.getElementById('loc-name').value = '';
+      document.getElementById('loc-comp').value = 'General';
+      document.getElementById('loc-rx').value = '0.2';
+      document.getElementById('loc-ry').value = '0.0';
+      document.getElementById('loc-rz').value = '0.2';
+      document.getElementById('loc-bw').value = '0.8';
+      document.getElementById('loc-bh').value = '1.2';
+      document.getElementById('loc-bd').value = '0.6';
+      document.getElementById('btn-del-selected-loc').classList.add('hidden');
+      updateHud();
+      rebuild3DScene();
+    });
+
+    document.getElementById('btn-save-loc').addEventListener('click', async () => {
+      const home = getActiveHome();
+      const name = document.getElementById('loc-name').value.trim();
+      if (!name) { showToast('Ingresa el nombre del almacenamiento.', true); return; }
+      const sectorId = Number(document.getElementById('loc-sector-select').value);
+      if (!sectorId) { showToast('Crea o selecciona una habitación primero.', true); return; }
+      home.locations3D = home.locations3D || [];
+      const newId = editingLocationId || Date.now();
+      const obj = {
+        locationId: newId,
+        homeId: activeHomeId,
+        sectorId,
+        name,
+        subCompartment: document.getElementById('loc-comp').value.trim() || 'General',
+        storageType: document.getElementById('loc-type').value || 'AMBIENTE',
+        relX: parseFloat(document.getElementById('loc-rx').value) || 0,
+        relY: parseFloat(document.getElementById('loc-ry').value) || 0,
+        relZ: parseFloat(document.getElementById('loc-rz').value) || 0,
+        boxWidth: Math.max(0.15, parseFloat(document.getElementById('loc-bw').value) || 0.8),
+        boxHeight: Math.max(0.15, parseFloat(document.getElementById('loc-bh').value) || 1.2),
+        boxDepth: Math.max(0.15, parseFloat(document.getElementById('loc-bd').value) || 0.6),
+        updatedAtMillis: Date.now()
+      };
+      const idx = home.locations3D.findIndex(x => x.locationId === obj.locationId);
+      if (idx >= 0) home.locations3D[idx] = obj; else home.locations3D.push(obj);
+      editingLocationId = obj.locationId;
+      await saveFullStateToServer(`Almacenamiento "${name}" guardado.`);
+    });
+
+    // 2. INVENTARIO CON EDICIÓN COMPLETA
+    function renderInventory() {
+      const home = getActiveHome();
+      const locSel = document.getElementById('inv-location');
+      locSel.innerHTML = '';
+      (home.locations3D || []).forEach(l => {
+        const o = document.createElement('option');
+        o.value = l.locationId; o.textContent = l.name;
+        locSel.appendChild(o);
+      });
+
+      const list = document.getElementById('inventory-list');
+      document.getElementById('inv-count').textContent = `${(home.inventoryObjects || []).length} objetos`;
+      list.innerHTML = '';
+      (home.inventoryObjects || []).forEach(item => {
+        const loc = (home.locations3D || []).find(l => l.locationId === item.locationId);
+        const div = document.createElement('div');
+        div.className = 'p-3 rounded-lg bg-slate-800/70 border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs';
+        div.innerHTML = `
+          <div>
+            <div class="font-bold text-white">${item.productName} <span class="text-emerald-400">(${item.currentQuantity} un.)</span></div>
+            <div class="text-[11px] text-slate-400">Ubicación: ${loc ? loc.name : 'Sin asignar'} · Privacidad: ${item.visibilityMode}${item.visibilityMode === 'CAMOUFLAGED' ? ` -> "${item.apparentItemName || ''}" ($${item.apparentValueClp || 0})` : ''}</div>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" data-edit-inv="${item.inventoryId}" class="px-2.5 py-1 text-[11px] font-semibold rounded bg-sky-600 hover:bg-sky-500 text-white">Editar</button>
+            <button type="button" data-del-inv="${item.inventoryId}" class="px-2 py-1 text-[11px] rounded bg-rose-600/20 text-rose-300 border border-rose-500/30">Eliminar</button>
+          </div>
+        `;
+        list.appendChild(div);
+      });
+
+      list.querySelectorAll('[data-edit-inv]').forEach(b => b.addEventListener('click', () => {
+        const it = (home.inventoryObjects || []).find(x => x.inventoryId === Number(b.getAttribute('data-edit-inv')));
+        if (!it) return;
+        editingInventoryId = it.inventoryId;
+        document.getElementById('inv-form-title').textContent = `Editando: ${it.productName}`;
+        document.getElementById('btn-inv-cancel').classList.remove('hidden');
+        document.getElementById('inv-name').value = it.productName;
+        document.getElementById('inv-location').value = it.locationId;
+        document.getElementById('inv-qty').value = it.currentQuantity;
+        document.getElementById('inv-vis').value = it.visibilityMode || 'PUBLIC';
+        document.getElementById('inv-app-name').value = it.apparentItemName || '';
+        document.getElementById('inv-app-price').value = it.apparentValueClp != null ? it.apparentValueClp : '';
+      }));
+
+      list.querySelectorAll('[data-del-inv]').forEach(b => b.addEventListener('click', async () => {
+        const id = Number(b.getAttribute('data-del-inv'));
+        home.inventoryObjects = (home.inventoryObjects || []).filter(x => x.inventoryId !== id);
+        if (editingInventoryId === id) {
+          editingInventoryId = null;
+          document.getElementById('inv-form-title').textContent = 'Agregar Objeto al Stock';
+          document.getElementById('btn-inv-cancel').classList.add('hidden');
+        }
+        await saveFullStateToServer('Objeto eliminado del stock.');
+      }));
+    }
+
+    document.getElementById('btn-inv-cancel').addEventListener('click', () => {
+      editingInventoryId = null;
+      document.getElementById('inv-form-title').textContent = 'Agregar Objeto al Stock';
+      document.getElementById('btn-inv-cancel').classList.add('hidden');
+      document.getElementById('inv-name').value = '';
+      document.getElementById('inv-app-name').value = '';
+      document.getElementById('inv-app-price').value = '';
+    });
+
+    document.getElementById('btn-save-inventory').addEventListener('click', async () => {
+      const home = getActiveHome();
+      const name = document.getElementById('inv-name').value.trim();
+      if (!name) { showToast('Ingresa el nombre del objeto.', true); return; }
+      home.inventoryObjects = home.inventoryObjects || [];
+      const existing = editingInventoryId ? home.inventoryObjects.find(x => x.inventoryId === editingInventoryId) : null;
+      const now = Date.now();
+      const appName = document.getElementById('inv-app-name').value.trim();
+      const appPriceRaw = document.getElementById('inv-app-price').value.trim();
+      const item = {
+        inventoryId: editingInventoryId || now,
+        homeId: activeHomeId,
+        productId: existing ? (existing.productId || existing.inventoryId) : now,
+        productName: name,
+        locationId: Number(document.getElementById('inv-location').value) || 0,
+        ownerUserId: existing ? (existing.ownerUserId || 'user_admin') : 'user_admin',
+        currentQuantity: Number(document.getElementById('inv-qty').value) || 1,
+        minThreshold: existing && existing.minThreshold != null ? Number(existing.minThreshold) : 1.0,
+        shelfHeightRatio: existing && existing.shelfHeightRatio != null ? Number(existing.shelfHeightRatio) : 0.5,
+        visibilityMode: document.getElementById('inv-vis').value,
+        apparentItemName: appName || null,
+        apparentValueClp: appPriceRaw ? Number(appPriceRaw) : null,
+        updatedAtMillis: now
+      };
+      const idx = home.inventoryObjects.findIndex(x => x.inventoryId === item.inventoryId);
+      if (idx >= 0) home.inventoryObjects[idx] = item; else home.inventoryObjects.push(item);
+      editingInventoryId = null;
+      document.getElementById('inv-form-title').textContent = 'Agregar Objeto al Stock';
+      document.getElementById('btn-inv-cancel').classList.add('hidden');
+      document.getElementById('inv-name').value = '';
+      document.getElementById('inv-app-name').value = '';
+      document.getElementById('inv-app-price').value = '';
+      await saveFullStateToServer(`Stock "${name}" guardado.`);
+    });
+
+    // 3. USUARIOS Y PIN
+    function renderUsers() {
+      const list = document.getElementById('users-list');
+      const users = state.users || [];
+      document.getElementById('users-count').textContent = `${users.length} usuarios`;
+      list.innerHTML = '';
+      users.forEach(u => {
+        const needsPin = Boolean(u.mustSetPin || !u.pinHash);
+        const homesAccess = (state.memberships || []).filter(m => m.userId === u.userId).map(m => `${m.homeId} (${m.role})`).join(', ') || 'Sin hogares';
+        const div = document.createElement('div');
+        div.className = 'p-2.5 rounded bg-slate-800 border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs';
+        div.innerHTML = `
+          <div>
+            <div><b>${u.displayName}</b> <code class="text-sky-400">@${u.username}</code></div>
+            <div class="text-[11px] text-slate-400">Hogares: ${homesAccess}</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] px-2 py-0.5 rounded ${needsPin ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}">${needsPin ? 'PIN pendiente 1er login' : 'PIN activo'}</span>
+            <button type="button" data-action="login-pin" data-id="${u.userId}" class="px-2 py-1 text-[11px] font-semibold rounded bg-sky-600 hover:bg-sky-500 text-white">
+              ${needsPin ? 'Establecer PIN' : 'Resetear PIN'}
+            </button>
+            <button type="button" data-action="delete-user" data-id="${u.userId}" class="px-2 py-1 text-[11px] rounded bg-rose-600/20 text-rose-300 border border-rose-500/30">
+              Eliminar
+            </button>
+          </div>
+        `;
+        list.appendChild(div);
+      });
+
+      list.querySelectorAll('button[data-action="login-pin"]').forEach(b => {
+        b.addEventListener('click', async () => {
+          const u = (state.users || []).find(x => x.userId === b.getAttribute('data-id'));
+          if (!u) return;
+          const needsPin = Boolean(u.mustSetPin || !u.pinHash);
+          if (needsPin) {
+            pinModalUserId = u.userId;
+            document.getElementById('pin-modal-title').textContent = `Establecer PIN para ${u.displayName} (@${u.username})`;
+            document.getElementById('pin-input').value = '';
+            document.getElementById('pin-error').classList.add('hidden');
+            document.getElementById('pin-modal').classList.remove('hidden');
+          } else if (isServerMode) {
+            try {
+              await apiRequest(`/api/v1/admin/users/${encodeURIComponent(u.userId)}/reset-pin`, { method: 'POST' });
+              await loadStateFromServer(true);
+              showToast(`PIN reseteado y guardado para @${u.username}.`);
+            } catch (err) {
+              showToast(`Error reseteando PIN: ${err.message}`, true);
+            }
+          } else {
+            u.mustSetPin = true;
+            u.pinHash = null;
+            showToast(`PIN reseteado para @${u.username}.`);
+            renderAll();
+          }
+        });
+      });
+
+      list.querySelectorAll('button[data-action="delete-user"]').forEach(b => {
+        b.addEventListener('click', async () => {
+          const id = b.getAttribute('data-id');
+          if (isServerMode) {
+            try {
+              await apiRequest(`/api/v1/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' });
+              await loadStateFromServer(true);
+              showToast('Usuario eliminado y guardado en servidor.');
+            } catch (err) {
+              showToast(`Error eliminando usuario: ${err.message}`, true);
+            }
+          } else {
+            state.users = state.users.filter(x => x.userId !== id);
+            state.memberships = state.memberships.filter(m => m.userId !== id);
+            showToast('Usuario eliminado.');
+            renderAll();
+          }
+        });
+      });
+    }
+
+    document.getElementById('btn-create-user').addEventListener('click', async () => {
+      const un = document.getElementById('new-username').value.trim().toLowerCase();
+      const dn = document.getElementById('new-displayname').value.trim();
+      const role = document.getElementById('new-user-role').value;
+      if (!un || !dn) { showToast('Ingresa username y display name.', true); return; }
+
+      if (isServerMode) {
+        try {
+          await apiRequest('/api/v1/admin/users', {
+            method: 'POST',
+            body: JSON.stringify({
+              username: un,
+              displayName: dn,
+              isAdmin: false,
+              homeRoles: { [activeHomeId]: role }
+            })
+          });
+          document.getElementById('new-username').value = '';
+          document.getElementById('new-displayname').value = '';
+          await loadStateFromServer(true);
+          showToast(`Usuario @${un} creado y guardado en servidor.`);
+        } catch (err) {
+          showToast(`Error creando usuario: ${err.message}`, true);
+        }
+      } else {
+        if (state.users.some(u => u.username === un)) { showToast('Ese username ya existe.', true); return; }
+        const uid = 'user_' + Date.now();
+        state.users.push({ userId: uid, username: un, displayName: dn, pinHash: null, mustSetPin: true, isAdmin: false, apiToken: '' });
+        state.memberships.push({ userId: uid, homeId: activeHomeId, role });
+        document.getElementById('new-username').value = '';
+        document.getElementById('new-displayname').value = '';
+        showToast(`Usuario @${un} creado.`);
+        renderAll();
+      }
+    });
+
+    document.getElementById('btn-cancel-pin').addEventListener('click', () => {
+      document.getElementById('pin-modal').classList.add('hidden');
+    });
+
+    document.getElementById('btn-save-pin').addEventListener('click', async () => {
+      const pin = document.getElementById('pin-input').value.trim();
+      const errEl = document.getElementById('pin-error');
+      if (!/^\d{4}$/.test(pin)) {
+        errEl.textContent = 'El PIN debe contener exactamente 4 dígitos numéricos.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      const u = (state.users || []).find(x => x.userId === pinModalUserId);
+      if (!u) return;
+
+      if (isServerMode) {
+        try {
+          await apiRequest('/api/v1/auth/set-pin', {
+            method: 'POST',
+            body: JSON.stringify({ username: u.username, newPin: pin })
+          });
+          document.getElementById('pin-modal').classList.add('hidden');
+          await loadStateFromServer(true);
+          showToast(`PIN configurado y guardado para @${u.username}.`);
+        } catch (err) {
+          errEl.textContent = err.message;
+          errEl.classList.remove('hidden');
+        }
+      } else {
+        u.mustSetPin = false;
+        u.pinHash = 'offline-preview';
+        document.getElementById('pin-modal').classList.add('hidden');
+        showToast('PIN configurado (offline).');
+        renderAll();
+      }
+    });
+
+    // 4. JSON Y GUARDADO EN SERVIDOR
+    document.getElementById('btn-apply-raw-json').addEventListener('click', async () => {
+      try {
+        state = JSON.parse(document.getElementById('raw-json-editor').value);
+        const homeIds = Object.keys(state.homes || {});
+        if (homeIds.length && !state.homes[activeHomeId]) activeHomeId = homeIds[0];
+        ensureInitialSelection();
+        await saveFullStateToServer('JSON aplicado y guardado.');
+      } catch (e) {
+        showToast('JSON inválido.', true);
+      }
+    });
+
+    document.getElementById('btn-save-server').addEventListener('click', async () => {
+      const saved = await saveFullStateToServer(isServerMode ? 'Cambios guardados en el servidor.' : null);
+      const txt = JSON.stringify(state, null, 2);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => {
+          if (!isServerMode && saved) showToast('Estado JSON copiado (y listo para PUT /api/v1/admin/state).');
+        }).catch(() => {});
+      } else if (!isServerMode && saved) {
+        showToast('Estado listo para exportar desde la pestaña JSON.');
+      }
+    });
+
+    function renderAll() {
+      const home = getActiveHome();
+      renderHomeSelector();
+      renderSectorsAndLocations();
+      if (editingLocationId != null) {
+        const loc = (home.locations3D || []).find(l => l.locationId === editingLocationId);
+        if (loc) populateLocationForm(loc);
+      }
+      if (editingSectorId != null) {
+        const sec = (home.sectors3D || []).find(s => s.sectorId === editingSectorId);
+        if (sec) populateSectorForm(sec);
+      }
+      updateHud();
+      rebuild3DScene();
+      renderInventory();
+      renderUsers();
+      document.getElementById('raw-json-editor').value = JSON.stringify(state, null, 2);
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      camera.position.set(
+        camRadius * Math.sin(camPhi) * Math.sin(camTheta),
+        camRadius * Math.cos(camPhi),
+        camRadius * Math.sin(camPhi) * Math.cos(camTheta)
+      );
+      camera.lookAt(0, 0.8, -2);
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', resize3D);
+    loadStateFromServer(true);
+    resize3D();
+    animate();
+  </script>
 </body>
 </html>

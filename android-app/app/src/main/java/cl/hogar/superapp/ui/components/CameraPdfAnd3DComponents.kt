@@ -1,0 +1,446 @@
+package cl.hogar.superapp.ui.components
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import cl.hogar.superapp.data.local.InventoryDetailView
+import cl.hogar.superapp.data.local.SectorWithLocations
+import cl.hogar.superapp.data.local.StorageLocationEntity
+import cl.hogar.superapp.data.local.VisibilityMode
+import cl.hogar.superapp.data.ocr_and_sync.ParsedLiderReceiptItem
+import cl.hogar.superapp.data.ocr_and_sync.PdfReceiptOcrImporter
+import cl.hogar.superapp.displayNameFor
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+// =========================================================================
+// 1. CÁMARA EN VIVO CORREGIDA (PERMISO EN TIEMPO DE EJECUCIÓN + COMPATIBLE)
+// =========================================================================
+
+@Composable
+fun FixedLiveCameraScanner(
+    onScanResultText: (scanMode: String, rawOcrText: String, photoUri: Uri) -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted -> hasCameraPermission = granted }
+
+    LaunchedEffect(Unit) {
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    if (!hasCameraPermission) {
+        Card(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Permiso de cámara requerido", fontWeight = FontWeight.Bold)
+                Text("Para evitar la pantalla negra, concede permiso de cámara para escanear precios y boletas en el supermercado.")
+                Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                    Text("Conceder Permiso de Cámara")
+                }
+            }
+        }
+        return
+    }
+
+    var scanMode by remember { mutableStateOf("PRECIO") }
+    var isCapturing by remember { mutableStateOf(false) }
+    val imageCapture = remember {
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .build()
+    }
+    val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = scanMode == "PRECIO", onClick = { scanMode = "PRECIO" }, label = { Text("Precio en Góndola") })
+            FilterChip(selected = scanMode == "BOLETA", onClick = { scanMode = "BOLETA" }, label = { Text("Boleta Física") })
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().height(360.dp)) {
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    PreviewView(ctx).apply {
+                        // COMPATIBLE (TextureView) evita pantalla negra dentro de Compose en dispositivos Samsung
+                        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                        val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+                        cameraProviderFuture.addListener({
+                            try {
+                                val cameraProvider = cameraProviderFuture.get()
+                                val preview = Preview.Builder().build().also {
+                                    it.setSurfaceProvider(this.surfaceProvider)
+                                }
+                                cameraProvider.unbindAll()
+                                cameraProvider.bindToLifecycle(
+                                    lifecycleOwner,
+                                    CameraSelector.DEFAULT_BACK_CAMERA,
+                                    preview,
+                                    imageCapture
+                                )
+                            } catch (e: Exception) {
+                                Log.e("FixedCamera", "Error iniciando CameraX", e)
+                            }
+                        }, ContextCompat.getMainExecutor(ctx))
+                    }
+                }
+            )
+
+            Button(
+                enabled = !isCapturing,
+                onClick = {
+                    isCapturing = true
+                    val outFile = File(context.cacheDir, "scan_${System.currentTimeMillis()}.jpg")
+                    val options = ImageCapture.OutputFileOptions.Builder(outFile).build()
+                    imageCapture.takePicture(
+                        options,
+                        ContextCompat.getMainExecutor(context),
+                        object : ImageCapture.OnImageSavedCallback {
+                            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                val uri = Uri.fromFile(outFile)
+                                val image = InputImage.fromFilePath(context, uri)
+                                recognizer.process(image)
+                                    .addOnSuccessListener { visionText ->
+                                        isCapturing = false
+                                        onScanResultText(scanMode, visionText.text, uri)
+                                    }
+                                    .addOnFailureListener { isCapturing = false }
+                            }
+                            override fun onError(exception: ImageCaptureException) {
+                                isCapturing = false
+                            }
+                        }
+                    )
+                },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
+            ) {
+                Text(if (isCapturing) "Procesando OCR..." else "Capturar y Leer OCR")
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. IMPORTADOR DE BOLETAS PDF CON EDITOR ANTES DE GUARDAR Y SUBIR AL SERVIDOR
+// =========================================================================
+
+data class EditableReceiptItem(
+    val description: String,
+    val quantity: Int,
+    val unitPriceClp: Int,
+    val discountClp: Int = 0,
+    val barcodeEan: String? = null,
+    val visibilityMode: String = VisibilityMode.PUBLIC
+)
+
+@Composable
+fun PdfReceiptImportAndReviewPanel(
+    onConfirmAndSaveReceipt: (store: String, folio: String, dateText: String, items: List<EditableReceiptItem>) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pdfImporter = remember { PdfReceiptOcrImporter(context) }
+
+    var storeName by remember { mutableStateOf("Lider") }
+    var folioNumber by remember { mutableStateOf("") }
+    var dateText by remember { mutableStateOf("") }
+    var statusText by remember { mutableStateOf("Selecciona una boleta PDF para extraer sus productos automáticamente.") }
+    val editableItems = remember { mutableStateListOf<EditableReceiptItem>() }
+
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            statusText = "Leyendo páginas del PDF y aplicando OCR Lider..."
+            scope.launch {
+                val res = pdfImporter.extractReceiptFromPdfUri(uri)
+                res.onSuccess { parsed ->
+                    storeName = parsed.storeName
+                    folioNumber = parsed.folioNumber
+                    dateText = parsed.dateText
+                    editableItems.clear()
+                    parsed.items.forEach { item: ParsedLiderReceiptItem ->
+                        editableItems.add(
+                            EditableReceiptItem(
+                                description = item.description,
+                                quantity = item.quantity,
+                                unitPriceClp = item.unitPriceClp,
+                                discountClp = item.discountClp,
+                                barcodeEan = item.barcodeEan
+                            )
+                        )
+                    }
+                    statusText = if (editableItems.isEmpty()) {
+                        "No se detectaron líneas automáticas en el PDF. Puedes agregar líneas manualmente abajo."
+                    } else {
+                        "Se detectaron ${editableItems.size} productos. Revisa o edita cualquier error de OCR antes de guardar."
+                    }
+                }.onFailure { err ->
+                    statusText = err.message ?: "No se pudo leer el PDF."
+                }
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Importar Boleta PDF (Extracción Automática OCR)")
+        }
+        Text(statusText, style = MaterialTheme.typography.bodySmall)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = storeName, onValueChange = { storeName = it }, label = { Text("Tienda") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(value = folioNumber, onValueChange = { folioNumber = it }, label = { Text("Folio") }, modifier = Modifier.weight(1f))
+        }
+
+        if (editableItems.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().height(250.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                itemsIndexed(editableItems) { idx, item ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedTextField(
+                                value = item.description,
+                                onValueChange = { newDesc -> editableItems[idx] = item.copy(description = newDesc) },
+                                label = { Text("Producto #${idx + 1}") },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = item.quantity.toString(),
+                                    onValueChange = { v -> editableItems[idx] = item.copy(quantity = v.filter { it.isDigit() }.toIntOrNull() ?: 1) },
+                                    label = { Text("Cant.") },
+                                    modifier = Modifier.weight(0.7f)
+                                )
+                                OutlinedTextField(
+                                    value = item.unitPriceClp.toString(),
+                                    onValueChange = { v -> editableItems[idx] = item.copy(unitPriceClp = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                                    label = { Text("Precio ($)") },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { editableItems.removeAt(idx) }) {
+                                    Text("Quitar")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                editableItems.add(EditableReceiptItem("Nuevo Ítem", 1, 0))
+            }) { Text("+ Agregar Línea") }
+
+            if (editableItems.isNotEmpty()) {
+                Button(onClick = {
+                    onConfirmAndSaveReceipt(storeName, folioNumber, dateText, editableItems.toList())
+                    editableItems.clear()
+                    statusText = "Boleta guardada y enviada a sincronización con el servidor."
+                }) {
+                    Text("Guardar y Subir al Servidor")
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 3. VISOR 3D SEGURO (CLIC EN CUADROS AMARILLOS SIN CRASH)
+// =========================================================================
+
+@Composable
+fun SafeClickableApartment3DCanvas(
+    sectorsWithLocations: List<SectorWithLocations>,
+    visibleInventory: List<InventoryDetailView>,
+    viewerUserId: String = "",
+    scale: Float = 38f,
+    canvasHeight: Dp = 240.dp
+) {
+    var yawDeg by remember { mutableFloatStateOf(38f) }
+    var pitchDeg by remember { mutableFloatStateOf(26f) }
+
+    // Lista mutable normal (no mutableStateListOf) para evitar mutar Snapshot State durante la fase de dibujo
+    val projectedStorageCenters = remember { mutableListOf<Pair<StorageLocationEntity, Offset>>() }
+    var selectedLocationDialog by remember { mutableStateOf<StorageLocationEntity?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(canvasHeight)
+            .background(Color(0xFF101820))
+            .pointerInput(sectorsWithLocations, scale) {
+                detectTapGestures { tapOffset ->
+                    val hit = projectedStorageCenters
+                        .minByOrNull { (_, center) -> hypot(tapOffset.x - center.x, tapOffset.y - center.y) }
+                    if (hit != null && hypot(tapOffset.x - hit.second.x, tapOffset.y - hit.second.y) <= 55f) {
+                        selectedLocationDialog = hit.first
+                    }
+                }
+            }
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    yawDeg = (yawDeg + dragAmount.x * 0.4f) % 360f
+                    pitchDeg = (pitchDeg + dragAmount.y * 0.3f).coerceIn(10f, 75f)
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            projectedStorageCenters.clear()
+            val cx = size.width / 2f
+            val cy = size.height * 0.62f
+            val yawRad = Math.toRadians(yawDeg.toDouble()).toFloat()
+            val pitchRad = Math.toRadians(pitchDeg.toDouble()).toFloat()
+
+            fun project(x: Float, y: Float, z: Float): Offset {
+                val rx = x * cos(yawRad) - z * sin(yawRad)
+                val rz = x * sin(yawRad) + z * cos(yawRad)
+                return Offset(cx + rx * scale, cy - (y * cos(pitchRad) - rz * sin(pitchRad)) * scale)
+            }
+
+            fun drawBox(ox: Float, oy: Float, oz: Float, wx: Float, hy: Float, dz: Float, color: Color, stroke: Float) {
+                val v0 = project(ox, oy, oz); val v1 = project(ox + wx, oy, oz)
+                val v2 = project(ox + wx, oy, oz + dz); val v3 = project(ox, oy, oz + dz)
+                val v4 = project(ox, oy + hy, oz); val v5 = project(ox + wx, oy + hy, oz)
+                val v6 = project(ox + wx, oy + hy, oz + dz); val v7 = project(ox, oy + hy, oz + dz)
+                val path = Path().apply {
+                    moveTo(v0.x, v0.y); lineTo(v1.x, v1.y); lineTo(v2.x, v2.y); lineTo(v3.x, v3.y); close()
+                    moveTo(v4.x, v4.y); lineTo(v5.x, v5.y); lineTo(v6.x, v6.y); lineTo(v7.x, v7.y); close()
+                    moveTo(v0.x, v0.y); lineTo(v4.x, v4.y); moveTo(v1.x, v1.y); lineTo(v5.x, v5.y)
+                    moveTo(v2.x, v2.y); lineTo(v6.x, v6.y); moveTo(v3.x, v3.y); lineTo(v7.x, v7.y)
+                }
+                drawPath(path, color = color, style = Stroke(width = stroke))
+            }
+
+            sectorsWithLocations.forEach { group ->
+                val s = group.sector
+                drawBox(s.posX, s.posY, s.posZ, s.widthX, s.heightY, s.depthZ, Color(s.colorHex).copy(alpha = 0.7f), 2.5f)
+                group.locations.forEach { loc ->
+                    val lx = s.posX + loc.relX
+                    val ly = s.posY + loc.relY
+                    val lz = s.posZ + loc.relZ
+                    drawBox(lx, ly, lz, loc.boxWidth, loc.boxHeight, loc.boxDepth, Color(0xFFFFD54F), 2.2f)
+                    val center2D = project(lx + loc.boxWidth / 2f, ly + loc.boxHeight / 2f, lz + loc.boxDepth / 2f)
+                    projectedStorageCenters.add(loc to center2D)
+
+                    val itemsHere = visibleInventory.filter { it.location.locationId == loc.locationId }
+                    if (itemsHere.isNotEmpty()) {
+                        drawCircle(color = Color(0xFF00E676), radius = 6f, center = center2D)
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = "Arrastra para rotar · Toca un cuadro amarillo para ver su stock (${visibleInventory.size} objetos)",
+            color = Color.White,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+        )
+    }
+
+    selectedLocationDialog?.let { loc ->
+        val itemsInside = visibleInventory.filter { it.location.locationId == loc.locationId }
+        AlertDialog(
+            onDismissRequest = { selectedLocationDialog = null },
+            title = { Text(loc.name) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Compartimentos: ${loc.subCompartment.ifBlank { "General" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("Tipo: ${loc.storageType}", style = MaterialTheme.typography.labelSmall)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    if (itemsInside.isEmpty()) {
+                        Text("No hay objetos registrados en este almacenamiento.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        itemsInside.forEach { iv ->
+                            val itemName = if (viewerUserId.isNotBlank()) iv.displayNameFor(viewerUserId) else iv.product.name
+                            Text("• $itemName — Cantidad: ${iv.inventory.currentQuantity}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedLocationDialog = null }) { Text("Cerrar") }
+            }
+        )
+    }
+}

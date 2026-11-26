@@ -1,71 +1,783 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="es">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mi Departamento · Modelo 3D</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Modelo 3D de Mi Departamento y Espacios de Almacenamiento</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; overflow: hidden; background: #090816; color: #fff; font-family: system-ui, sans-serif; }
-    #scene { width: 100vw; height: 100vh; }
-    aside { position: fixed; left: 1rem; top: 1rem; width: min(280px, calc(100vw - 2rem)); border-radius: 14px; padding: 1rem; background: rgba(9,8,22,.82); backdrop-filter: blur(10px); }
-    h1 { margin: 0 0 .35rem; font-size: 1.2rem; }
-    p { margin: .25rem 0; color: #cbd5e1; font-size: .9rem; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: 'Inter', sans-serif;
+      background-color: #0f172a;
+      color: #f8fafc;
+      overflow: hidden;
+    }
+    #canvas-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+    .room-btn.active {
+      background-color: #0284c7;
+      color: #ffffff;
+      border-color: #38bdf8;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #1e293b;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #475569;
+      border-radius: 3px;
+    }
   </style>
 </head>
-<body>
-  <aside>
-    <h1>Mi Departamento</h1>
-    <p>8 sectores · 29 ubicaciones</p>
-    <p>Arrastra para girar · rueda para ampliar</p>
-  </aside>
-  <canvas id="scene"></canvas>
-  <script type="module">
-    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js';
-    import { OrbitControls } from 'https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/controls/OrbitControls.js';
+<body class="flex flex-col h-screen w-screen overflow-hidden">
 
-    const canvas = document.querySelector('#scene');
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    renderer.setSize(innerWidth, innerHeight);
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x090816);
-    const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, .1, 100);
-    camera.position.set(11, 9, 11);
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
+  <!-- Barra Superior -->
+  <header class="flex items-center justify-between px-4 py-2.5 bg-slate-900 border-b border-slate-800 shrink-0 gap-2">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-400 font-bold text-sm shrink-0">3D</div>
+      <div class="truncate">
+        <h1 class="text-sm md:text-base font-bold text-white truncate">Modelo 3D de Mi Departamento</h1>
+        <p class="text-[11px] text-slate-400 truncate">Reconstrucción espacial y 28 espacios de guardado según tu video</p>
+      </div>
+    </div>
 
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x312e81, 2));
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(12, .15, 9), new THREE.MeshStandardMaterial({ color: 0x334155 }));
-    floor.position.y = -.1;
-    scene.add(floor);
+    <div class="flex items-center gap-1.5 shrink-0">
+      <button id="btn-toggle-walls" type="button" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+        Paredes: Semi
+      </button>
+      <button id="btn-reset-cam" type="button" class="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+        Vista General
+      </button>
+      <button id="btn-export-json" type="button" class="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition">
+        Copiar JSON 3D
+      </button>
+    </div>
+  </header>
 
-    const sectors = [
-      ['Living', 0x8b5cf6, -3.8, 0.7, 1.8],
-      ['Cocina', 0xf59e0b, 3.8, 0.7, 1.8],
-      ['Dormitorio', 0xec4899, -3.8, 0.7, -2.8],
-      ['Baño', 0x06b6d4, 3.8, 0.7, -2.8],
-      ['Terraza', 0x22c55e, 0, 0.7, 3.2],
-      ['Ingreso', 0x64748b, 0, 0.7, -3.2],
-      ['Lavadero', 0x3b82f6, 4.8, 0.7, 0],
-      ['Despensa', 0xef4444, -4.8, 0.7, 0]
+  <!-- Contenido Principal -->
+  <div class="flex flex-col lg:flex-row flex-1 min-h-0 overflow-hidden">
+
+    <!-- Visor 3D -->
+    <main class="relative flex-1 min-h-[52vh] lg:min-h-0 bg-slate-950">
+      <div id="canvas-container"></div>
+
+      <!-- Barra flotante de filtros de habitación -->
+      <div class="absolute top-3 left-3 right-3 flex flex-wrap gap-1.5 pointer-events-none">
+        <div id="room-filter-bar" class="flex flex-wrap gap-1.5 pointer-events-auto"></div>
+      </div>
+
+      <!-- Controles de zoom/rotación táctiles y leyenda -->
+      <div class="absolute bottom-3 left-3 right-3 flex items-end justify-between pointer-events-none gap-2">
+        <div class="bg-slate-900/85 backdrop-blur border border-slate-700/80 rounded-lg px-3 py-2 text-[11px] text-slate-300 pointer-events-auto max-w-xs">
+          <div class="font-semibold text-white mb-1">Controles 3D</div>
+          <div>• Arrastra para rotar · Rueda/Botones para zoom</div>
+          <div>• Haz clic en cualquier mueble para ver sus repisas</div>
+          <div class="flex items-center gap-3 mt-1.5 pt-1.5 border-t border-slate-700/70">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></span>Mueble</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-cyan-400 inline-block"></span>Frío</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>Clóset/Estante</span>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5 pointer-events-auto">
+          <button id="btn-zoom-in" type="button" class="w-9 h-9 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-white font-bold text-lg flex items-center justify-center">+</button>
+          <button id="btn-zoom-out" type="button" class="w-9 h-9 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-white font-bold text-lg flex items-center justify-center">−</button>
+        </div>
+      </div>
+
+      <!-- Toast de notificaciones -->
+      <div id="toast" class="hidden absolute top-16 right-4 bg-emerald-600 text-white text-xs font-medium px-3.5 py-2 rounded-lg shadow-lg border border-emerald-400/40"></div>
+    </main>
+
+    <!-- Panel Lateral: Inspector de Espacios de Almacenamiento -->
+    <aside class="w-full lg:w-96 bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-800 flex flex-col max-h-[45vh] lg:max-h-none shrink-0">
+      <div class="p-3.5 border-b border-slate-800 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-white">Espacios de Almacenamiento</h2>
+          <span id="storage-count-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">0 lugares</span>
+        </div>
+        <input id="search-input" type="text" placeholder="Buscar mueble, sector u objeto (ej. freezer, ollas, botiquín)..."
+          class="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-800 border border-slate-700 text-white placeholder-slate-400 focus:outline-none focus:border-sky-500" />
+      </div>
+
+      <!-- Tarjeta de detalle del mueble seleccionado -->
+      <div id="selected-detail" class="p-3.5 bg-slate-800/60 border-b border-slate-800 hidden">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span id="detail-sector" class="text-[10px] font-semibold uppercase tracking-wider text-sky-400"></span>
+            <h3 id="detail-name" class="text-sm font-bold text-white"></h3>
+          </div>
+          <span id="detail-type" class="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-700 text-slate-200"></span>
+        </div>
+        <p id="detail-desc" class="text-xs text-slate-300 mt-1.5 leading-relaxed"></p>
+        <div class="mt-2.5">
+          <div class="text-[11px] font-semibold text-slate-400 mb-1">Compartimentos / Repisas detectados:</div>
+          <ul id="detail-compartments" class="space-y-1 text-xs text-slate-200"></ul>
+        </div>
+      </div>
+
+      <!-- Lista scrolleable de muebles/espacios -->
+      <div id="storage-list" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+    </aside>
+  </div>
+
+  <script>
+    // =========================================================================
+    // DATOS ESPACIALES DEL DEPARTAMENTO (EXTRAÍDOS DEL VIDEO 20261119_163231.mp4)
+    // Unidades en metros (aproximación proporcional del recorrido real)
+    // =========================================================================
+    const ROOMS = [
+      { id: 'balcon', name: 'Balcón', x: -5.4, z: -2.4, w: 1.4, d: 3.6, h: 2.3, floorColor: 0x8d5b4c, wallColor: 0xb8a99a },
+      { id: 'living', name: 'Living', x: -4.0, z: -2.4, w: 3.8, d: 3.6, h: 2.4, floorColor: 0x6b5344, wallColor: 0x7fd4bc },
+      { id: 'comedor', name: 'Comedor', x: -0.2, z: -2.4, w: 3.6, d: 3.6, h: 2.4, floorColor: 0x8c6239, wallColor: 0x7fd4bc },
+      { id: 'cocina', name: 'Cocina', x: -0.2, z: -5.2, w: 3.2, d: 2.8, h: 2.4, floorColor: 0xdbe2e8, wallColor: 0xf1f5f9 },
+      { id: 'pasillo', name: 'Pasillo', x: 3.4, z: -2.0, w: 2.6, d: 1.4, h: 2.4, floorColor: 0x8c6239, wallColor: 0x7fd4bc },
+      { id: 'dorm1', name: 'Dormitorio Azul', x: 3.4, z: -5.2, w: 3.2, d: 3.2, h: 2.4, floorColor: 0x8c6239, wallColor: 0x5b8ab8 },
+      { id: 'dorm2', name: 'Dormitorio Lila', x: 3.4, z: -0.6, w: 3.6, d: 3.6, h: 2.4, floorColor: 0x8c6239, wallColor: 0xb39ddb },
+      { id: 'bano', name: 'Baño', x: 6.0, z: -3.2, w: 2.2, d: 2.6, h: 2.4, floorColor: 0xe2e8f0, wallColor: 0xf8fafc }
     ];
-    sectors.forEach(([name, color, x, y, z]) => {
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 1.4), new THREE.MeshStandardMaterial({ color }));
-      mesh.position.set(x, y, z);
-      scene.add(mesh);
+
+    const STORAGES = [
+      // BALCÓN
+      {
+        id: 'balcon_mueble_marmol', roomId: 'balcon', name: 'Mueble Bajo (Cubierta Mármol)',
+        type: 'AMBIENTE', color: 0xd4a373,
+        x: -5.1, y: 0.0, z: -2.1, w: 0.55, h: 0.8, d: 1.1,
+        desc: 'Mueble exterior ubicado al costado izquierdo del balcón con cubierta tipo mármol.',
+        compartments: ['Superficie superior', 'Compartimento inferior izquierdo', 'Compartimento inferior derecho']
+      },
+      {
+        id: 'balcon_estante_metal', roomId: 'balcon', name: 'Estante Metálico Gris',
+        type: 'HERRAMIENTAS', color: 0x10b981,
+        x: -5.15, y: 0.0, z: 0.3, w: 0.5, h: 1.75, d: 0.85,
+        desc: 'Estantería metálica de 4 niveles en el extremo derecho del balcón.',
+        compartments: ['Nivel 1 (Superior - cajas grandes)', 'Nivel 2 (Caja herramientas roja)', 'Nivel 3 (Cajas e insumos)', 'Nivel 4 (Base)']
+      },
+      {
+        id: 'balcon_cooler', roomId: 'balcon', name: 'Cooler Alaska 35L + Caja Roja',
+        type: 'EXTERIOR', color: 0xef4444,
+        x: -4.55, y: 0.0, z: 0.35, w: 0.45, h: 0.75, d: 0.6,
+        desc: 'Cooler rojo/blanco con caja de herramientas apilada junto al tendedero.',
+        compartments: ['Interior Cooler 35L', 'Caja herramientas roja superior']
+      },
+
+      // LIVING
+      {
+        id: 'living_rack_tv', roomId: 'living', name: 'Mueble Rack de TV Oscuro',
+        type: 'AMBIENTE', color: 0xf59e0b,
+        x: -3.7, y: 0.0, z: -2.25, w: 2.0, h: 0.75, d: 0.48,
+        desc: 'Mueble largo bajo el televisor con 2 puertas laterales y repisas centrales.',
+        compartments: [
+          'Puerta izquierda (Despensa auxiliar: aceite, arroz, remedios)',
+          'Repisas centrales (Nintendo Switch, cuadernos, carpetas, extintor)',
+          'Puerta derecha (Consola Xbox 360, papeles/equipos)'
+        ]
+      },
+      {
+        id: 'living_librero', roomId: 'living', name: 'Librero / Estantería Madera Oscura',
+        type: 'AMBIENTE', color: 0xd97706,
+        x: -1.65, y: 0.0, z: -2.25, w: 1.0, h: 1.9, d: 0.38,
+        desc: 'Estantería vertical junto al rack de TV con archivadores, libros y equipos arriba.',
+        compartments: [
+          'Parte superior (Router Wi-Fi, notebook Toshiba, espadas madera)',
+          'Repisa alta (Libros y diccionarios)',
+          'Repisa media/baja (Archivadores azules y carpetas)'
+        ]
+      },
+      {
+        id: 'living_estante_microondas', roomId: 'living', name: 'Estante Metálico Negro (Microondas)',
+        type: 'AMBIENTE', color: 0x10b981,
+        x: -0.6, y: 0.0, z: -2.2, w: 0.65, h: 1.65, d: 0.45,
+        desc: 'Estantería metálica entre el librero y el comedor que sostiene el microondas Recco.',
+        compartments: [
+          'Nivel superior (Decoración / velas)',
+          'Nivel medio (Microondas Recco)',
+          'Niveles inferiores (Archivadores, boletas y artículos varios)'
+        ]
+      },
+      {
+        id: 'living_velador_sofa', roomId: 'living', name: 'Mesa Lateral junto al Sofá Verde',
+        type: 'AMBIENTE', color: 0xb45309,
+        x: -3.85, y: 0.0, z: 0.45, w: 0.55, h: 0.65, d: 0.55,
+        desc: 'Mueble lateral cerrado con tirador al costado del sofá verde.',
+        compartments: ['Superficie superior (Controles remotos)', 'Compartimento interior con puerta']
+      },
+
+      // COMEDOR
+      {
+        id: 'comedor_vitrina', roomId: 'comedor', name: 'Vitrina / Modular Esquinero de Madera',
+        type: 'AMBIENTE', color: 0xf59e0b,
+        x: 0.1, y: 0.0, z: 0.45, w: 2.1, h: 2.05, d: 0.52,
+        desc: 'Gran modular de madera con 3 cuerpos superiores vidriados, nichos medios e inferiores.',
+        compartments: [
+          'Izquierda vidrio (Latas, bolsas, cajas)',
+          'Izquierda medio (Suplementos, Goji, libros)',
+          'Centro vidrio (Frascos, tupper rojo, aceite, copas)',
+          'Centro nicho abierto (Máquina ScanNCut 2 e Impresora)',
+          'Derecha vidrio (Frascos, botellas y cremas)',
+          'Puertas y cajones inferiores'
+        ]
+      },
+      {
+        id: 'comedor_freezer_midea', roomId: 'comedor', name: 'Congelador Horizontal Midea',
+        type: 'CONGELADO', color: 0x06b6d4,
+        x: 2.4, y: 0.0, z: 0.35, w: 0.85, h: 0.85, d: 0.6,
+        desc: 'Freezer horizontal blanco ubicado en la esquina del comedor junto a la vitrina.',
+        compartments: ['Canastillo superior deslizable', 'Fondo profundo de congelados', 'Tapa superior (Caja azul y olla de fierro)']
+      },
+      {
+        id: 'comedor_cajonera_cafe', roomId: 'comedor', name: 'Cajonera Plástica Café (3 Cajones)',
+        type: 'AMBIENTE', color: 0xa16207,
+        x: 2.65, y: 0.0, z: -1.6, w: 0.5, h: 0.72, d: 0.42,
+        desc: 'Cajonera de 3 niveles ubicada junto a la puerta principal de entrada.',
+        compartments: ['Superficie superior (Bandejas/tablas)', 'Cajón 1 (Superior)', 'Cajón 2 (Medio)', 'Cajón 3 (Inferior)']
+      },
+
+      // COCINA
+      {
+        id: 'cocina_refrigerador_lg', roomId: 'cocina', name: 'Refrigerador LG 2 Puertas',
+        type: 'REFRIGERADO', color: 0x06b6d4,
+        x: -0.05, y: 0.0, z: -3.2, w: 0.72, h: 1.75, d: 0.7,
+        desc: 'Refrigerador principal al entrar a la cocina a mano izquierda.',
+        compartments: [
+          'Freezer superior + Moving Ice Tray (Hielo, helado, congelados)',
+          'Puerta Freezer (2 bandejas: Gelpack y bolsas)',
+          'Refrigerador Bandeja 1 (Yogurts)',
+          'Refrigerador Bandeja 2 (Huevos, mantequilla, queso)',
+          'Refrigerador Bandeja 3 (Conservas Wasil, leches Protein)',
+          'Puerta Refrigerador (Salsas, aderezos, botellas)'
+        ]
+      },
+      {
+        id: 'cocina_aereo_izq', roomId: 'cocina', name: 'Mueble Aéreo Izquierdo (Herramientas)',
+        type: 'AMBIENTE', color: 0x10b981,
+        x: 0.0, y: 1.5, z: -5.05, w: 0.85, h: 0.7, d: 0.38,
+        desc: 'Gabinete aéreo blanco de 2 puertas sobre zona de lavadora/refrigerador.',
+        compartments: ['Interior 2 puertas (Taladro Bauker, lubricante 3M, bolsas)', 'Parte superior (Cajas plásticas roja y transparente)']
+      },
+      {
+        id: 'cocina_aereo_despensa', roomId: 'cocina', name: 'Mueble Aéreo Central (Despensa / Reloj)',
+        type: 'DESPENSA', color: 0x10b981,
+        x: 0.9, y: 1.5, z: -5.05, w: 0.85, h: 0.7, d: 0.38,
+        desc: 'Mueble aéreo central identificado por el reloj negro en la puerta.',
+        compartments: ['Repisa superior (Cereales, bolsas de snacks/fideos)', 'Repisa inferior (Latas, cacao, café, aliños)', 'Sobre el mueble (Cajas plásticas)']
+      },
+      {
+        id: 'cocina_aereo_vajilla', roomId: 'cocina', name: 'Mueble Aéreo Derecho (Vajilla)',
+        type: 'AMBIENTE', color: 0x10b981,
+        x: 1.8, y: 1.5, z: -5.05, w: 0.95, h: 0.7, d: 0.38,
+        desc: 'Mueble aéreo sobre el lavaplatos destinado a loza y tazas.',
+        compartments: ['Repisa superior (Platos, tazas, bowls)', 'Repisa inferior (Platos, copas, bowls celestes)']
+      },
+      {
+        id: 'cocina_bajo_lavaplatos', roomId: 'cocina', name: 'Gabinete Bajo Lavaplatos (Químicos)',
+        type: 'QUIMICOS', color: 0xec4899,
+        x: 1.15, y: 0.0, z: -5.05, w: 0.95, h: 0.82, d: 0.58,
+        desc: 'Mueble bajo el lavaplatos con organizador metálico de 2 niveles.',
+        compartments: ['Organizador superior (Detergentes, Quix, Vanish)', 'Base inferior (Bidones, aerosoles e insecticidas)']
+      },
+      {
+        id: 'cocina_bajo_ollas', roomId: 'cocina', name: 'Gabinete Bajo Mesón (Bowls y Sartenes)',
+        type: 'AMBIENTE', color: 0xf59e0b,
+        x: 2.15, y: 0.0, z: -5.05, w: 0.55, h: 0.82, d: 0.58,
+        desc: 'Gabinete angosto junto a la cocina a gas de 4 platos.',
+        compartments: ['Repisa superior (Bowls naranjo/azul, sartenes)', 'Base inferior (Ollas y bolsas)']
+      },
+      {
+        id: 'cocina_repisa_lateral', roomId: 'cocina', name: 'Repisa Flotante Pared Cocina',
+        type: 'AMBIENTE', color: 0x94a3b8,
+        x: -0.1, y: 1.35, z: -4.2, w: 0.25, h: 0.12, d: 0.8,
+        desc: 'Repisa blanca montada en pared lateral junto a la campana.',
+        compartments: ['Superficie (Rallador, frasco cubiertos, cereal Fitness, botellas)']
+      },
+      {
+        id: 'cocina_verdulero', roomId: 'cocina', name: 'Carro / Verdulero Canastos Azules',
+        type: 'DESPENSA', color: 0x3b82f6,
+        x: 2.4, y: 0.0, z: -3.25, w: 0.55, h: 0.95, d: 0.45,
+        desc: 'Estante liviano con 3 canastos azules junto al basurero metálico.',
+        compartments: ['Tapa superior (Coladores y bandejas)', 'Canasto 1 (Bolsas de basura)', 'Canasto 2 (Papas / verduras)', 'Canasto 3 (Tazas y utensilios)']
+      },
+
+      // PASILLO
+      {
+        id: 'pasillo_cesto_ropa', roomId: 'pasillo', name: 'Cesto de Ropa Sucia (Bambú)',
+        type: 'AMBIENTE', color: 0xd4a373,
+        x: 5.45, y: 0.0, z: -1.15, w: 0.42, h: 0.62, d: 0.35,
+        desc: 'Cesto con tapa ubicado en la esquina del pasillo frente a la puerta del baño.',
+        compartments: ['Interior cesto de ropa']
+      },
+
+      // DORMITORIO 1 (PAREDES AZULES)
+      {
+        id: 'dorm1_closet', roomId: 'dorm1', name: 'Clóset Empotrado Blanco (Dorm. Azul)',
+        type: 'AMBIENTE', color: 0x10b981,
+        x: 3.55, y: 0.0, z: -2.65, w: 1.1, h: 2.2, d: 0.55,
+        desc: 'Clóset junto al escritorio del computador con repisas verticales y barra.',
+        compartments: ['Base (Aspiradora roja y cajas)', 'Repisas medias (Teclado, cables, canasto celeste, ropa)', 'Repisa superior (Ropa/cajas)']
+      },
+      {
+        id: 'dorm1_escritorio', roomId: 'dorm1', name: 'Escritorio PC + Tablero Corcho',
+        type: 'AMBIENTE', color: 0xb45309,
+        x: 4.85, y: 0.0, z: -2.65, w: 1.2, h: 0.78, d: 0.55,
+        desc: 'Estación de trabajo frente a la pared derecha con PC torre debajo.',
+        compartments: ['Cubierta escritorio (Monitor, teclado)', 'Espacio inferior (Torre PC)']
+      },
+      {
+        id: 'dorm1_estante_docs', roomId: 'dorm1', name: 'Mueble Estante de Madera (Documentos)',
+        type: 'AMBIENTE', color: 0xd97706,
+        x: 3.55, y: 0.0, z: -4.4, w: 0.45, h: 0.95, d: 0.9,
+        desc: 'Mueble bajo junto a la pared izquierda con carpetas, papeles y mesita auxiliar.',
+        compartments: ['Cubierta superior (Cajas)', 'Repisas abiertas (Documentos y carpetas)']
+      },
+      {
+        id: 'dorm1_velador', roomId: 'dorm1', name: 'Velador de Madera (Estación Energía)',
+        type: 'AMBIENTE', color: 0x92400e,
+        x: 3.55, y: 0.0, z: -5.05, w: 0.45, h: 0.6, d: 0.42,
+        desc: 'Velador junto a la cama con lámpara y estación de energía portátil.',
+        compartments: ['Cubierta superior', 'Cajón superior', 'Compartimento inferior']
+      },
+
+      // DORMITORIO 2 (PAREDES LILA)
+      {
+        id: 'dorm2_closet_corredero', roomId: 'dorm2', name: 'Clóset Grande Puertas Correderas',
+        type: 'AMBIENTE', color: 0x10b981,
+        x: 3.55, y: 0.0, z: -0.45, w: 1.9, h: 2.25, d: 0.58,
+        desc: 'Clóset empotrado blanco junto a la puerta de entrada del dormitorio lila.',
+        compartments: ['Columna izquierda de repisas (Canastos negros y cajas)', 'Barra de colgado de ropa', 'Maletero superior']
+      },
+      {
+        id: 'dorm2_modular_tv', roomId: 'dorm2', name: 'Modular Madera (Cómoda TV + Cajas Cafés)',
+        type: 'AMBIENTE', color: 0xf59e0b,
+        x: 6.35, y: 0.0, z: -0.2, w: 0.55, h: 1.55, d: 2.6,
+        desc: 'Mueble largo en pared derecha que combina cómoda con TV, estantería de cajas plásticas cafés y escritorio.',
+        compartments: ['Cómoda (3 cajones de ropa + TV encima)', 'Estantería central (Cajas plásticas cafés en 2 niveles)', 'Escritorio lateral junto a ventana']
+      },
+      {
+        id: 'dorm2_ropero_madera', roomId: 'dorm2', name: 'Ropero Independiente de Madera',
+        type: 'AMBIENTE', color: 0xb45309,
+        x: 5.4, y: 0.0, z: 2.35, w: 1.0, h: 2.0, d: 0.58,
+        desc: 'Ropero de madera de 2 puertas ubicado en la esquina junto a la ventana.',
+        compartments: ['Repisa superior (Bolsos/cajas)', 'Barra de colgado', 'Base interior']
+      },
+
+      // BAÑO
+      {
+        id: 'bano_botiquin', roomId: 'bano', name: 'Botiquín Aéreo Blanco (Puertas Vidrio)',
+        type: 'QUIMICOS', color: 0x10b981,
+        x: 7.85, y: 1.35, z: -1.5, w: 0.25, h: 0.72, d: 0.65,
+        desc: 'Mueble aéreo con 2 puertas de vidrio sobre el lavamanos.',
+        compartments: ['Parte superior (Pastas Colgate y cepillos Oral-B)', 'Repisa 1 (Cremas y lociones)', 'Repisa 2 (Agua oxigenada, remedios, tinturas)', 'Repisa 3 (Jabones y artículos pequeños)']
+      },
+      {
+        id: 'bano_bajo_lavamanos', roomId: 'bano', name: 'Bajo Lavamanos + Canasto Azul',
+        type: 'QUIMICOS', color: 0xec4899,
+        x: 7.45, y: 0.0, z: -1.65, w: 0.65, h: 0.82, d: 0.85,
+        desc: 'Cubierta de lavamanos con espacio abierto inferior de almacenamiento.',
+        compartments: ['Cubierta superior (Uso diario)', 'Zona inferior (Cajas plásticas con tapa, fuentes verde/azul)', 'Canasto azul (Secador de pelo y toallas)']
+      },
+      {
+        id: 'bano_esquinero_ducha', roomId: 'bano', name: 'Esquinero Metálico Ducha (3 Niveles)',
+        type: 'QUIMICOS', color: 0x06b6d4,
+        x: 6.15, y: 1.05, z: -3.05, w: 0.28, h: 0.75, d: 0.28,
+        desc: 'Organizador de esquina de 3 bandejas sobre la tina.',
+        compartments: ['Nivel 1 (Shampoos / cremas grandes)', 'Nivel 2 (Shampoo Elvive morado)', 'Nivel 3 (Acondicionador / jabón)']
+      }
+    ];
+
+    // =========================================================================
+    // MOTOR 3D CON THREE.JS + CÁMARA ORBITAL PERSONALIZADA
+    // =========================================================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1120);
+
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(renderer.domElement);
+
+    // Iluminación ambiental + direccional
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.68);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.75);
+    dirLight.position.set(10, 18, 12);
+    scene.add(dirLight);
+    const backLight = new THREE.DirectionalLight(0x93c5fd, 0.35);
+    backLight.position.set(-10, 10, -10);
+    scene.add(backLight);
+
+    // Grilla de referencia en el suelo (1m x 1m)
+    const grid = new THREE.GridHelper(22, 22, 0x334155, 0x1e293b);
+    grid.position.set(1.2, -0.02, -1.5);
+    scene.add(grid);
+
+    const roomMeshes = {};
+    const wallMaterials = [];
+    const storageMeshes = [];
+    const storageById = {};
+    let selectedStorageId = null;
+    let activeRoomFilter = 'ALL';
+    let wallMode = 'SEMI'; // SEMI, SOLID, HIDE
+
+    // Construir Habitaciones (pisos y muros)
+    ROOMS.forEach(room => {
+      const group = new THREE.Group();
+      // Piso
+      const floorGeo = new THREE.BoxGeometry(room.w, 0.08, room.d);
+      const floorMat = new THREE.MeshLambertMaterial({ color: room.floorColor });
+      const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+      floorMesh.position.set(room.x + room.w / 2, -0.04, room.z + room.d / 2);
+      group.add(floorMesh);
+
+      // Muros semitransparentes
+      const wallMat = new THREE.MeshLambertMaterial({
+        color: room.wallColor,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide
+      });
+      wallMaterials.push(wallMat);
+
+      const t = 0.06;
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(room.w, room.h, t), wallMat);
+      backWall.position.set(room.x + room.w / 2, room.h / 2, room.z);
+      group.add(backWall);
+
+      const frontWall = new THREE.Mesh(new THREE.BoxGeometry(room.w, room.h * 0.35, t), wallMat);
+      frontWall.position.set(room.x + room.w / 2, room.h * 0.175, room.z + room.d);
+      group.add(frontWall);
+
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(t, room.h, room.d), wallMat);
+      leftWall.position.set(room.x, room.h / 2, room.z + room.d / 2);
+      group.add(leftWall);
+
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(t, room.h, room.d), wallMat);
+      rightWall.position.set(room.x + room.w, room.h / 2, room.z + room.d / 2);
+      group.add(rightWall);
+
+      // Borde wireframe del piso
+      const edges = new THREE.EdgesGeometry(floorGeo);
+      const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35 }));
+      line.position.copy(floorMesh.position);
+      group.add(line);
+
+      scene.add(group);
+      roomMeshes[room.id] = group;
     });
 
-    addEventListener('resize', () => {
-      camera.aspect = innerWidth / innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(innerWidth, innerHeight);
+    // Construir Muebles y Espacios de Almacenamiento
+    STORAGES.forEach(st => {
+      const geo = new THREE.BoxGeometry(st.w, st.h, st.d);
+      const mat = new THREE.MeshPhongMaterial({
+        color: st.color,
+        emissive: 0x000000,
+        shininess: 35,
+        transparent: true,
+        opacity: 0.92
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(st.x + st.w / 2, st.y + st.h / 2, st.z + st.d / 2);
+      mesh.userData = { storageId: st.id, roomId: st.roomId };
+
+      const edgeGeo = new THREE.EdgesGeometry(geo);
+      const edgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45 });
+      const wireframe = new THREE.LineSegments(edgeGeo, edgeMat);
+      mesh.add(wireframe);
+
+      scene.add(mesh);
+      storageMeshes.push(mesh);
+      storageById[st.id] = { data: st, mesh: mesh };
     });
-    function animate() {
-      controls.update();
-      renderer.render(scene, camera);
-      requestAnimationFrame(animate);
+
+    // Estado de cámara orbital
+    let target = new THREE.Vector3(1.2, 0.6, -1.6);
+    let desiredTarget = target.clone();
+    let spherical = { radius: 15.5, theta: 0.68, phi: 0.92 };
+    let desiredRadius = spherical.radius;
+
+    function updateCameraPosition() {
+      target.lerp(desiredTarget, 0.12);
+      spherical.radius += (desiredRadius - spherical.radius) * 0.14;
+      const sinPhi = Math.sin(spherical.phi);
+      camera.position.set(
+        target.x + spherical.radius * sinPhi * Math.sin(spherical.theta),
+        target.y + spherical.radius * Math.cos(spherical.phi),
+        target.z + spherical.radius * sinPhi * Math.cos(spherical.theta)
+      );
+      camera.lookAt(target);
     }
+
+    // Interacción de mouse y toque (rotación + clic Raycaster)
+    let isDragging = false;
+    let dragDistance = 0;
+    let prevPointer = { x: 0, y: 0 };
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+
+    container.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      dragDistance = 0;
+      prevPointer = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - prevPointer.x;
+      const dy = e.clientY - prevPointer.y;
+      dragDistance += Math.abs(dx) + Math.abs(dy);
+      prevPointer = { x: e.clientX, y: e.clientY };
+
+      spherical.theta -= dx * 0.008;
+      spherical.phi = Math.max(0.22, Math.min(Math.PI / 2 - 0.06, spherical.phi - dy * 0.008));
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (isDragging && dragDistance < 7) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(pointerNdc, camera);
+        const visibleMeshes = storageMeshes.filter(m => m.visible);
+        const hits = raycaster.intersectObjects(visibleMeshes, false);
+        if (hits.length > 0) {
+          selectStorage(hits[0].object.userData.storageId);
+        }
+      }
+      isDragging = false;
+    });
+
+    container.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      desiredRadius = Math.max(4.5, Math.min(26, desiredRadius + e.deltaY * 0.01));
+    }, { passive: false });
+
+    // =========================================================================
+    // CONTROLES DE UI Y SELECCIÓN
+    // =========================================================================
+    const roomFilterBar = document.getElementById('room-filter-bar');
+    const storageListEl = document.getElementById('storage-list');
+    const searchInput = document.getElementById('search-input');
+    const storageCountBadge = document.getElementById('storage-count-badge');
+    const detailPanel = document.getElementById('selected-detail');
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => toast.classList.add('hidden'), 2600);
+    }
+
+    function renderRoomButtons() {
+      roomFilterBar.innerHTML = '';
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.textContent = 'Todo el Depto';
+      allBtn.className = `room-btn px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-700 bg-slate-900/90 text-slate-200 hover:bg-slate-800 transition ${activeRoomFilter === 'ALL' ? 'active' : ''}`;
+      allBtn.addEventListener('click', () => filterByRoom('ALL'));
+      roomFilterBar.appendChild(allBtn);
+
+      ROOMS.forEach(r => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = r.name;
+        btn.className = `room-btn px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-700 bg-slate-900/90 text-slate-200 hover:bg-slate-800 transition ${activeRoomFilter === r.id ? 'active' : ''}`;
+        btn.addEventListener('click', () => filterByRoom(r.id));
+        roomFilterBar.appendChild(btn);
+      });
+    }
+
+    function filterByRoom(roomId) {
+      activeRoomFilter = roomId;
+      renderRoomButtons();
+
+      ROOMS.forEach(r => {
+        roomMeshes[r.id].visible = (roomId === 'ALL' || roomId === r.id);
+      });
+      storageMeshes.forEach(m => {
+        m.visible = (roomId === 'ALL' || m.userData.roomId === roomId);
+      });
+
+      if (roomId === 'ALL') {
+        desiredTarget.set(1.2, 0.6, -1.6);
+        desiredRadius = 15.5;
+      } else {
+        const room = ROOMS.find(r => r.id === roomId);
+        if (room) {
+          desiredTarget.set(room.x + room.w / 2, 0.7, room.z + room.d / 2);
+          desiredRadius = 6.5;
+        }
+      }
+      renderStorageList();
+    }
+
+    function selectStorage(storageId) {
+      selectedStorageId = storageId;
+      const entry = storageById[storageId];
+      if (!entry) return;
+
+      // Resaltar en 3D
+      storageMeshes.forEach(m => {
+        const isSel = m.userData.storageId === storageId;
+        m.material.emissive.setHex(isSel ? 0x38bdf8 : 0x000000);
+        m.material.opacity = isSel ? 1.0 : 0.78;
+      });
+
+      const st = entry.data;
+      const room = ROOMS.find(r => r.id === st.roomId);
+      desiredTarget.set(st.x + st.w / 2, st.y + st.h / 2, st.z + st.d / 2);
+      desiredRadius = Math.min(desiredRadius, 6.2);
+
+      document.getElementById('detail-sector').textContent = room ? room.name : st.roomId;
+      document.getElementById('detail-name').textContent = st.name;
+      document.getElementById('detail-type').textContent = st.type;
+      document.getElementById('detail-desc').textContent = st.desc;
+
+      const compEl = document.getElementById('detail-compartments');
+      compEl.innerHTML = '';
+      st.compartments.forEach(c => {
+        const li = document.createElement('li');
+        li.className = 'flex items-start gap-1.5';
+        li.innerHTML = `<span class="text-sky-400">•</span><span>${c}</span>`;
+        compEl.appendChild(li);
+      });
+
+      detailPanel.classList.remove('hidden');
+      renderStorageList();
+    }
+
+    function renderStorageList() {
+      const q = (searchInput.value || '').trim().toLowerCase();
+      const filtered = STORAGES.filter(st => {
+        const matchesRoom = activeRoomFilter === 'ALL' || st.roomId === activeRoomFilter;
+        const roomName = (ROOMS.find(r => r.id === st.roomId)?.name || '').toLowerCase();
+        const hay = `${st.name} ${st.desc} ${st.type} ${roomName} ${st.compartments.join(' ')}`.toLowerCase();
+        return matchesRoom && (!q || hay.includes(q));
+      });
+
+      storageCountBadge.textContent = `${filtered.length} lugares`;
+      storageListEl.innerHTML = '';
+
+      filtered.forEach(st => {
+        const room = ROOMS.find(r => r.id === st.roomId);
+        const isSel = st.id === selectedStorageId;
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = `w-full text-left p-2.5 rounded-lg border transition ${
+          isSel
+            ? 'bg-sky-500/20 border-sky-400 text-white'
+            : 'bg-slate-800/70 border-slate-700/80 hover:bg-slate-800 text-slate-200'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold truncate">${st.name}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-900/90 text-slate-300 shrink-0">${room ? room.name : ''}</span>
+          </div>
+          <div class="text-[11px] text-slate-400 mt-0.5 truncate">${st.compartments.length} compartimentos · ${st.type}</div>
+        `;
+        card.addEventListener('click', () => {
+          if (activeRoomFilter !== 'ALL' && activeRoomFilter !== st.roomId) {
+            filterByRoom('ALL');
+          }
+          selectStorage(st.id);
+        });
+        storageListEl.appendChild(card);
+      });
+    }
+
+    // Eventos de botones superiores y zoom
+    document.getElementById('btn-toggle-walls').addEventListener('click', (e) => {
+      if (wallMode === 'SEMI') {
+        wallMode = 'HIDE';
+        wallMaterials.forEach(m => { m.visible = false; });
+        e.target.textContent = 'Paredes: Ocultas';
+      } else if (wallMode === 'HIDE') {
+        wallMode = 'SOLID';
+        wallMaterials.forEach(m => { m.visible = true; m.opacity = 0.85; });
+        e.target.textContent = 'Paredes: Sólidas';
+      } else {
+        wallMode = 'SEMI';
+        wallMaterials.forEach(m => { m.visible = true; m.opacity = 0.32; });
+        e.target.textContent = 'Paredes: Semi';
+      }
+    });
+
+    document.getElementById('btn-reset-cam').addEventListener('click', () => {
+      selectedStorageId = null;
+      detailPanel.classList.add('hidden');
+      storageMeshes.forEach(m => {
+        m.material.emissive.setHex(0x000000);
+        m.material.opacity = 0.92;
+      });
+      spherical.theta = 0.68;
+      spherical.phi = 0.92;
+      filterByRoom('ALL');
+    });
+
+    document.getElementById('btn-zoom-in').addEventListener('click', () => {
+      desiredRadius = Math.max(4.5, desiredRadius - 2.0);
+    });
+
+    document.getElementById('btn-zoom-out').addEventListener('click', () => {
+      desiredRadius = Math.min(26, desiredRadius + 2.0);
+    });
+
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+      const payload = JSON.stringify({ rooms: ROOMS, storages: STORAGES }, null, 2);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(payload).then(() => {
+          showToast('JSON 3D del departamento copiado al portapapeles.');
+        }).catch(() => fallbackCopy(payload));
+      } else {
+        fallbackCopy(payload);
+      }
+    });
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      showToast('JSON 3D del departamento copiado al portapapeles.');
+    }
+
+    searchInput.addEventListener('input', renderStorageList);
+
+    window.addEventListener('resize', () => {
+      if (!container.clientWidth || !container.clientHeight) return;
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    });
+
+    // Loop de renderizado
+    function animate() {
+      requestAnimationFrame(animate);
+      updateCameraPosition();
+      renderer.render(scene, camera);
+    }
+
+    renderRoomButtons();
+    renderStorageList();
     animate();
   </script>
 </body>

@@ -1,19 +1,24 @@
 plugins {
+    kotlin("jvm") version "2.0.20"
+    kotlin("plugin.serialization") version "2.0.20"
     application
-    kotlin("jvm") version "1.9.24"
-    kotlin("plugin.serialization") version "1.9.24"
 }
 
-repositories { mavenCentral() }
+group = "cl.hogar"
+version = "4.0.0"
+
+repositories {
+    mavenCentral()
+}
 
 dependencies {
-    implementation("io.ktor:ktor-server-core:2.3.12")
-    implementation("io.ktor:ktor-server-cio:2.3.12")
-    implementation("io.ktor:ktor-server-content-negotiation:2.3.12")
-    implementation("io.ktor:ktor-server-auth:2.3.12")
-    implementation("io.ktor:ktor-server-status-pages:2.3.12")
-    implementation("io.ktor:ktor-serialization-kotlinx-json:2.3.12")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 }
 
-application { mainClass.set("cl.hogar.coreserver.HogarCoreServerKt") }
+kotlin {
+    jvmToolchain(21)
+}
+
+application {
+    mainClass.set("cl.hogar.coreserver.HogarCoreServerKt")
+}

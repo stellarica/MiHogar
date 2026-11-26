@@ -1,44 +1,605 @@
 package cl.hogar.superapp.data.local
 
+import android.content.Context
 import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Relation
+import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.Database
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 
-@Entity(tableName = "homes")
-data class HomeEntity(
-    @PrimaryKey val id: String,
-    val name: String,
-    val privacyEnabled: Boolean = true
-)
-
-@Entity(tableName = "sectors")
-data class SectorEntity(
-    @PrimaryKey val id: String,
-    val homeId: String,
-    val name: String,
-    val locationCount: Int = 0
-)
-
-@Dao
-interface MiHogarDao {
-    @Insert
-    suspend fun insertHome(home: HomeEntity)
-
-    @Query("SELECT * FROM homes")
-    suspend fun getHomes(): List<HomeEntity>
-
-    @Insert
-    suspend fun insertSector(sector: SectorEntity)
-
-    @Query("SELECT * FROM sectors WHERE homeId = :homeId")
-    suspend fun getSectors(homeId: String): List<SectorEntity>
+object SyncState {
+    const val SYNCED = "SYNCED"
+    const val PENDING_UPLOAD = "PENDING_UPLOAD"
 }
 
-@Database(entities = [HomeEntity::class, SectorEntity::class], version = 3)
-abstract class MiHogarDatabase : RoomDatabase() {
-    abstract fun dao(): MiHogarDao
+object VisibilityMode {
+    const val PUBLIC = "PUBLIC"
+    const val HIDDEN = "HIDDEN"
+    const val CAMOUFLAGED = "CAMOUFLAGED"
+}
+
+// =========================================================================
+// 1. MULTI-HOGAR, USUARIOS Y PERMISOS DE ACCESO (ACLs LOCALES Y REMOTOS)
+// =========================================================================
+
+@Serializable
+@Entity(tableName = "homes")
+data class HomeEntity(
+    @PrimaryKey val homeId: String, // Ej: "depto_principal", "casa_playa"
+    val name: String,
+    val description: String = "",
+    val lastSyncedAtMillis: Long = 0L
+)
+
+@Serializable
+@Entity(tableName = "users")
+data class UserAccountEntity(
+    @PrimaryKey val userId: String,
+    val displayName: String,
+    val apiToken: String = ""
+)
+
+@Serializable
+@Entity(
+    tableName = "home_memberships",
+    primaryKeys = ["userId", "homeId"]
+)
+data class HomeMembershipEntity(
+    val userId: String,
+    val homeId: String,
+    val role: String = "MEMBER" // OWNER, MEMBER, READ_ONLY
+)
+
+// =========================================================================
+// 2. MODELO 3D DEL HOGAR (SECTORES Y ESPACIOS DE ALMACENAMIENTO POR homeId)
+// =========================================================================
+
+@Serializable
+@Entity(
+    tableName = "sectors",
+    indices = [Index("homeId")]
+)
+data class SectorEntity(
+    @PrimaryKey(autoGenerate = true) val sectorId: Long = 0,
+    val homeId: String = "depto_principal",
+    val name: String,
+    val posX: Float = 0f,
+    val posY: Float = 0f,
+    val posZ: Float = 0f,
+    val widthX: Float = 3.0f,
+    val heightY: Float = 2.4f,
+    val depthZ: Float = 3.0f,
+    val colorHex: Long = 0xFF7FD4BC,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+@Serializable
+@Entity(
+    tableName = "storage_locations",
+    foreignKeys = [
+        ForeignKey(
+            entity = SectorEntity::class,
+            parentColumns = ["sectorId"],
+            childColumns = ["sectorId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("sectorId"), Index("homeId")]
+)
+data class StorageLocationEntity(
+    @PrimaryKey(autoGenerate = true) val locationId: Long = 0,
+    val homeId: String = "depto_principal",
+    val sectorId: Long,
+    val name: String,
+    val subCompartment: String,
+    val storageType: String = "AMBIENTE",
+    val relX: Float = 0.5f,
+    val relY: Float = 0.0f,
+    val relZ: Float = 0.5f,
+    val boxWidth: Float = 0.8f,
+    val boxHeight: Float = 1.6f,
+    val boxDepth: Float = 0.7f,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+data class SectorWithLocations(
+    @Embedded val sector: SectorEntity,
+    @Relation(parentColumn = "sectorId", entityColumn = "sectorId")
+    val locations: List<StorageLocationEntity>
+)
+
+// =========================================================================
+// 3. PRODUCTOS Y REGISTRO OCR DE PRECIOS EN SUPERMERCADO
+// =========================================================================
+
+@Serializable
+@Entity(
+    tableName = "products",
+    indices = [Index("barcodeEan")]
+)
+data class ProductEntity(
+    @PrimaryKey(autoGenerate = true) val productId: Long = 0,
+    val name: String,
+    val brand: String = "",
+    val barcodeEan: String? = null,
+    val lastKnownPrice: Int = 0,
+    val regularPrice: Int = 0,
+    val unitMeasurePriceText: String? = null, // Ej: "$763 por 100UN" o "$10.980 x KG"
+    val isOnOffer: Boolean = false,
+    val offerValidityText: String? = null,    // Ej: "del 12 de noviembre al 2 de diciembre"
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+@Serializable
+@Entity(
+    tableName = "price_records",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProductEntity::class,
+            parentColumns = ["productId"],
+            childColumns = ["productId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("productId"), Index("homeId")]
+)
+data class PriceRecordEntity(
+    @PrimaryKey(autoGenerate = true) val recordId: Long = 0,
+    val homeId: String = "depto_principal",
+    val productId: Long,
+    val barcodeEan: String? = null,
+    val storeName: String = "Lider",
+    val capturedPriceClp: Int,
+    val normalPriceClp: Int? = null,
+    val savingsClp: Int = 0,
+    val unitMeasurePriceText: String? = null,
+    val isOffer: Boolean = false,
+    val offerValidityText: String? = null,
+    val photoUri: String? = null,
+    val capturedByUserId: String = "user_1",
+    val recordedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+// =========================================================================
+// 4. BOLETAS DE COMPRAS PASADAS (CALIBRADO CON BOLETAS LIDER) + PRIVACIDAD
+// =========================================================================
+
+@Serializable
+@Entity(
+    tableName = "past_receipts",
+    indices = [Index("homeId")]
+)
+data class PastPurchaseReceiptEntity(
+    @PrimaryKey(autoGenerate = true) val receiptId: Long = 0,
+    val homeId: String = "depto_principal",
+    val storeName: String = "Lider",
+    val branchName: String = "",
+    val folioOrNumber: String = "",
+    val purchaseDateText: String = "",
+    val purchaseDateMillis: Long = System.currentTimeMillis(),
+    val buyerUserId: String = "user_1",
+    val realTotalClp: Int = 0,
+    val globalDiscountClp: Int = 0, // Ej: "RF CANJE PESOS MCL -3.567"
+    val photoUri: String? = null,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+@Serializable
+@Entity(
+    tableName = "receipt_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = PastPurchaseReceiptEntity::class,
+            parentColumns = ["receiptId"],
+            childColumns = ["receiptId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("receiptId")]
+)
+data class ReceiptItemEntity(
+    @PrimaryKey(autoGenerate = true) val receiptItemId: Long = 0,
+    val receiptId: Long,
+    val productId: Long? = null,
+    val barcodeEan: String? = null,
+    val ownerUserId: String,
+    val realItemName: String,
+    val quantity: Int = 1,
+    val realUnitPriceClp: Int,
+    val discountClp: Int = 0, // Ej: "RF Precio Antes Ahora -1.000" o "RF LLeve N x $ -370"
+    val visibilityMode: String = VisibilityMode.PUBLIC,
+    val apparentItemName: String? = null,
+    val apparentUnitPriceClp: Int? = null,
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+) {
+    fun visibleNameFor(viewerUserId: String): String? {
+        if (viewerUserId == ownerUserId || visibilityMode == VisibilityMode.PUBLIC) return realItemName
+        return when (visibilityMode) {
+            VisibilityMode.HIDDEN -> null
+            VisibilityMode.CAMOUFLAGED -> apparentItemName?.takeIf { it.isNotBlank() } ?: "Artículo de Hogar"
+            else -> realItemName
+        }
+    }
+
+    fun visibleSubtotalFor(viewerUserId: String): Int {
+        val realNet = (realUnitPriceClp * quantity) - discountClp
+        if (viewerUserId == ownerUserId || visibilityMode == VisibilityMode.PUBLIC) return realNet
+        return when (visibilityMode) {
+            VisibilityMode.HIDDEN -> 0
+            VisibilityMode.CAMOUFLAGED -> (apparentUnitPriceClp ?: realUnitPriceClp) * quantity
+            else -> realNet
+        }
+    }
+}
+
+data class ReceiptWithItems(
+    @Embedded val receipt: PastPurchaseReceiptEntity,
+    @Relation(parentColumn = "receiptId", entityColumn = "receiptId")
+    val items: List<ReceiptItemEntity>
+) {
+    fun apparentTotalFor(viewerUserId: String): Int {
+        if (items.isEmpty()) return receipt.realTotalClp
+        return (items.sumOf { it.visibleSubtotalFor(viewerUserId) } - receipt.globalDiscountClp).coerceAtLeast(0)
+    }
+}
+
+// =========================================================================
+// 5. INVENTARIO / OBJETOS DEL HOGAR EN 3D (POR homeId)
+// =========================================================================
+
+@Serializable
+@Entity(
+    tableName = "inventory_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = ProductEntity::class,
+            parentColumns = ["productId"],
+            childColumns = ["productId"],
+            onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = StorageLocationEntity::class,
+            parentColumns = ["locationId"],
+            childColumns = ["locationId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [Index("productId"), Index("locationId"), Index("homeId")]
+)
+data class InventoryItemEntity(
+    @PrimaryKey(autoGenerate = true) val inventoryId: Long = 0,
+    val homeId: String = "depto_principal",
+    val productId: Long,
+    val locationId: Long,
+    val ownerUserId: String,
+    val currentQuantity: Double,
+    val minThreshold: Double = 1.0,
+    val shelfHeightRatio: Float = 0.5f,
+    val visibilityMode: String = VisibilityMode.PUBLIC,
+    val apparentItemName: String? = null,
+    val apparentValueClp: Int? = null,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+data class InventoryDetailView(
+    @Embedded val inventory: InventoryItemEntity,
+    @Relation(parentColumn = "productId", entityColumn = "productId")
+    val product: ProductEntity,
+    @Relation(parentColumn = "locationId", entityColumn = "locationId")
+    val location: StorageLocationEntity
+)
+
+// =========================================================================
+// 6. SOLICITUDES DE COMPRA MULTI-USUARIO (POR homeId)
+// =========================================================================
+
+@Serializable
+@Entity(
+    tableName = "purchase_requests",
+    indices = [Index("homeId")]
+)
+data class PurchaseRequestEntity(
+    @PrimaryKey(autoGenerate = true) val requestId: Long = 0,
+    val homeId: String = "depto_principal",
+    val requesterUserId: String,
+    val requesterName: String,
+    val requestedItemName: String,
+    val quantity: Int = 1,
+    val estimatedPriceClp: Int = 0,
+    val visibilityMode: String = VisibilityMode.PUBLIC,
+    val apparentItemName: String? = null,
+    val apparentPriceClp: Int? = null,
+    val status: String = "PENDIENTE",
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+// =========================================================================
+// 7. DAO MULTI-HOGAR OFFLINE-FIRST
+// =========================================================================
+
+@Dao
+interface HogarDao {
+    // --- Hogares y Permisos ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHome(home: HomeEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMembership(membership: HomeMembershipEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertUser(user: UserAccountEntity)
+
+    @Query("SELECT * FROM users")
+    fun observeUsers(): Flow<List<UserAccountEntity>>
+
+    @Query("""
+        SELECT h.* FROM homes h
+        INNER JOIN home_memberships m ON h.homeId = m.homeId
+        WHERE m.userId = :userId
+        ORDER BY h.name ASC
+    """)
+    fun observeHomesForUser(userId: String): Flow<List<HomeEntity>>
+
+    // --- Modelo 3D filtrado por hogar seleccionado ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSectorIgnore(sector: SectorEntity): Long
+
+    @Update
+    suspend fun updateSectorRow(sector: SectorEntity)
+
+    @Transaction
+    suspend fun upsertSector(sector: SectorEntity): Long {
+        if (sector.sectorId == 0L) return insertSectorIgnore(sector)
+        val inserted = insertSectorIgnore(sector)
+        return if (inserted == -1L) {
+            updateSectorRow(sector)
+            sector.sectorId
+        } else {
+            inserted
+        }
+    }
+
+    suspend fun insertSector(sector: SectorEntity): Long = upsertSector(sector)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLocationIgnore(location: StorageLocationEntity): Long
+
+    @Update
+    suspend fun updateLocationRow(location: StorageLocationEntity)
+
+    @Transaction
+    suspend fun upsertLocation(location: StorageLocationEntity): Long {
+        if (location.locationId == 0L) return insertLocationIgnore(location)
+        val inserted = insertLocationIgnore(location)
+        return if (inserted == -1L) {
+            updateLocationRow(location)
+            location.locationId
+        } else {
+            inserted
+        }
+    }
+
+    suspend fun insertLocation(location: StorageLocationEntity): Long = upsertLocation(location)
+
+    @Transaction
+    @Query("SELECT * FROM sectors WHERE homeId = :homeId ORDER BY sectorId ASC")
+    fun observeSectorsForHome(homeId: String): Flow<List<SectorWithLocations>>
+
+    @Query("SELECT * FROM sectors WHERE homeId = :homeId ORDER BY sectorId ASC")
+    suspend fun getSectorsForHomeOnce(homeId: String): List<SectorEntity>
+
+    @Query("SELECT * FROM storage_locations WHERE homeId = :homeId ORDER BY locationId ASC")
+    suspend fun getLocationsForHomeOnce(homeId: String): List<StorageLocationEntity>
+
+    @Query("SELECT * FROM sectors WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingSectors(homeId: String): List<SectorEntity>
+
+    @Query("SELECT * FROM storage_locations WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingLocations(homeId: String): List<StorageLocationEntity>
+
+    @Query("DELETE FROM sectors WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND sectorId NOT IN (:keepIds)")
+    suspend fun deleteSyncedSectorsNotIn(homeId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM sectors WHERE homeId = :homeId AND syncStatus = 'SYNCED'")
+    suspend fun deleteAllSyncedSectors(homeId: String)
+
+    @Query("DELETE FROM storage_locations WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND locationId NOT IN (:keepIds)")
+    suspend fun deleteSyncedLocationsNotIn(homeId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM storage_locations WHERE homeId = :homeId AND syncStatus = 'SYNCED'")
+    suspend fun deleteAllSyncedLocations(homeId: String)
+
+    // --- Inventario 3D filtrado por hogar ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertInventoryIgnore(item: InventoryItemEntity): Long
+
+    @Update
+    suspend fun updateInventoryRow(item: InventoryItemEntity)
+
+    @Transaction
+    suspend fun upsertInventoryItem(item: InventoryItemEntity): Long {
+        if (item.inventoryId == 0L) return insertInventoryIgnore(item)
+        val inserted = insertInventoryIgnore(item)
+        return if (inserted == -1L) {
+            updateInventoryRow(item)
+            item.inventoryId
+        } else {
+            inserted
+        }
+    }
+
+    @Transaction
+    @Query("SELECT * FROM inventory_items WHERE homeId = :homeId")
+    fun observeInventoryForHome(homeId: String): Flow<List<InventoryDetailView>>
+
+    @Transaction
+    @Query("SELECT * FROM inventory_items WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingInventory(homeId: String): List<InventoryDetailView>
+
+    @Query("DELETE FROM inventory_items WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityMode != 'HIDDEN') AND inventoryId NOT IN (:keepIds)")
+    suspend fun deleteSyncedVisibleInventoryNotIn(homeId: String, viewerUserId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM inventory_items WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityMode != 'HIDDEN')")
+    suspend fun deleteAllSyncedVisibleInventory(homeId: String, viewerUserId: String)
+
+    // --- Productos y Precios OCR ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertProductIgnore(product: ProductEntity): Long
+
+    @Update
+    suspend fun updateProductRow(product: ProductEntity)
+
+    @Transaction
+    suspend fun upsertProduct(product: ProductEntity): Long {
+        if (product.productId == 0L) {
+            val existing = findProductByName(product.name)
+            if (existing != null) {
+                val updated = existing.copy(
+                    lastKnownPrice = if (product.lastKnownPrice > 0) product.lastKnownPrice else existing.lastKnownPrice,
+                    syncStatus = product.syncStatus
+                )
+                updateProductRow(updated)
+                return existing.productId
+            }
+            return insertProductIgnore(product)
+        }
+        val inserted = insertProductIgnore(product)
+        return if (inserted == -1L) {
+            updateProductRow(product)
+            product.productId
+        } else {
+            inserted
+        }
+    }
+
+    @Query("SELECT * FROM products ORDER BY name ASC")
+    fun observeProducts(): Flow<List<ProductEntity>>
+
+    @Query("SELECT * FROM products WHERE productId = :productId LIMIT 1")
+    suspend fun getProductById(productId: Long): ProductEntity?
+
+    @Query("SELECT * FROM products WHERE LOWER(name) = LOWER(:name) LIMIT 1")
+    suspend fun findProductByName(name: String): ProductEntity?
+
+    @Query("SELECT * FROM products WHERE barcodeEan = :ean LIMIT 1")
+    suspend fun findProductByEan(ean: String): ProductEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPriceRecord(record: PriceRecordEntity): Long
+
+    @Query("SELECT * FROM price_records WHERE homeId = :homeId ORDER BY recordedAtMillis DESC")
+    fun observePriceRecordsForHome(homeId: String): Flow<List<PriceRecordEntity>>
+
+    @Query("SELECT * FROM price_records WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingPriceRecords(homeId: String): List<PriceRecordEntity>
+
+    // --- Boletas Pasadas ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReceipt(receipt: PastPurchaseReceiptEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertReceiptItem(item: ReceiptItemEntity): Long
+
+    @Query("SELECT * FROM past_receipts WHERE homeId = :homeId AND storeName = :storeName AND folioOrNumber = :folio LIMIT 1")
+    suspend fun findReceiptByFolio(homeId: String, storeName: String, folio: String): PastPurchaseReceiptEntity?
+
+    @Query("DELETE FROM receipt_items WHERE receiptId = :receiptId")
+    suspend fun deleteReceiptItemsForReceipt(receiptId: Long)
+
+    @Transaction
+    @Query("SELECT * FROM past_receipts WHERE homeId = :homeId ORDER BY purchaseDateMillis DESC")
+    fun observeReceiptsForHome(homeId: String): Flow<List<ReceiptWithItems>>
+
+    @Transaction
+    @Query("SELECT * FROM past_receipts WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingReceipts(homeId: String): List<ReceiptWithItems>
+
+    // --- Solicitudes de Compra ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPurchaseRequest(req: PurchaseRequestEntity): Long
+
+    suspend fun updatePurchaseRequest(req: PurchaseRequestEntity) {
+        insertPurchaseRequest(req)
+    }
+
+    @Query("SELECT * FROM purchase_requests WHERE homeId = :homeId ORDER BY updatedAtMillis DESC")
+    fun observeRequestsForHome(homeId: String): Flow<List<PurchaseRequestEntity>>
+
+    @Query("SELECT * FROM purchase_requests WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingRequests(homeId: String): List<PurchaseRequestEntity>
+
+    // --- Marcar sincronizados tras respuesta exitosa del servidor ---
+    @Query("UPDATE sectors SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markSectorsSynced(homeId: String)
+
+    @Query("UPDATE storage_locations SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markLocationsSynced(homeId: String)
+
+    @Query("UPDATE inventory_items SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markInventorySynced(homeId: String)
+
+    @Query("UPDATE price_records SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markPricesSynced(homeId: String)
+
+    @Query("UPDATE past_receipts SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markReceiptsSynced(homeId: String)
+
+    @Query("UPDATE purchase_requests SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markRequestsSynced(homeId: String)
+}
+
+@Database(
+    entities = [
+        HomeEntity::class,
+        UserAccountEntity::class,
+        HomeMembershipEntity::class,
+        SectorEntity::class,
+        StorageLocationEntity::class,
+        ProductEntity::class,
+        PriceRecordEntity::class,
+        PastPurchaseReceiptEntity::class,
+        ReceiptItemEntity::class,
+        InventoryItemEntity::class,
+        PurchaseRequestEntity::class
+    ],
+    version = 3,
+    exportSchema = false
+)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun hogarDao(): HogarDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: AppDatabase? = null
+
+        fun getInstance(context: Context): AppDatabase {
+            return INSTANCE ?: synchronized(this) {
+                val instance = Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "hogar_superapp_v3.db"
+                ).fallbackToDestructiveMigration().build()
+                INSTANCE = instance
+                instance
+            }
+        }
+    }
 }

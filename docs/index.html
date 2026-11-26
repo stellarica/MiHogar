@@ -1,61 +1,568 @@
-<!doctype html>
-<html lang="es">
+<!DOCTYPE html>
+<html lang="es" class="scroll-smooth">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MiHogar · Centro de documentación</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiHogar & HogarCoreServer — Documentación Oficial</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <style>
-    :root { color-scheme: light dark; --accent: #7c3aed; --surface: rgba(255,255,255,.08); }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: linear-gradient(135, #090816, #20123b); color: #f8fafc; min-height: 100vh; }
-    header { max-width: 1100px; margin: auto; padding: 3.5rem 1.25rem 2rem; }
-    header h1 { margin: 0; font-size: clamp(2.2rem, 7vw, 4.5rem); }
-    header p { max-width: 700px; line-height: 1.7; color: #cbd5e1; }
-    main { max-width: 1100px; margin: auto; padding: 0 1.25rem 4rem; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
-    .card { border: 1px solid rgba(255,255,255,.12); background: var(--surface); border-radius: 18px; padding: 1.25rem; backdrop-filter: blur(12px); }
-    .card h2 { margin-top: 0; }
-    .card code { color: #ddd6fe; }
-    .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
-    a.button { color: white; text-decoration: none; background: var(--accent); border-radius: 999px; padding: .75rem 1rem; font-weight: 700; }
-    details { margin-top: 1rem; border-radius: 12px; background: rgba(0,0,0,.18); padding: .8rem 1rem; }
-    details summary { cursor: pointer; font-weight: 700; }
-    pre { overflow: auto; }
+    body { font-family: 'Inter', sans-serif; }
+    code, pre { font-family: 'JetBrains Mono', monospace; }
+    .nav-link.active {
+      background-color: rgba(14, 165, 233, 0.14);
+      color: #38bdf8;
+      border-left: 3px solid #38bdf8;
+    }
+    .method-get { background-color: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.35); }
+    .method-post { background-color: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .method-put { background-color: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.35); }
+    pre { scrollbar-width: thin; scrollbar-color: #475569 #0f172a; }
   </style>
 </head>
-<body>
-  <header>
-    <h1>MiHogar</h1>
-    <p>Documentación del workspace para el servidor independiente, la aplicación Android offline-first y el modelo interactivo del departamento.</p>
-  </header>
-  <main>
-    <section class="grid" aria-label="Componentes del proyecto">
-      <article class="card">
-        <h2>Aplicación Android</h2>
-        <p>Cliente Jetpack Compose con Room, CameraX, ML Kit y sincronización offline-first.</p>
-        <code>android-app/app</code>
-      </article>
-      <article class="card">
-        <h2>Servidor core</h2>
-        <p>API REST, autenticación PIN de 4 dígitos, ACL y administración persistida en disco.</p>
-        <code>server-core</code>
-      </article>
-      <article class="card">
-        <h2>Modelo 3D</h2>
-        <p>Vista interactiva construida con Three.js, con ocho sectores y 29 ubicaciones.</p>
-        <code>docs/Modelo_3D_Mi_Departamento.html</code>
-      </article>
-    </section>
-    <div class="actions">
-      <a class="button" href="Modelo_3D_Mi_Departamento.html">Abrir visor 3D</a>
-      <a class="button" href="../README.md">Leer README</a>
+<body class="bg-slate-950 text-slate-200 antialiased">
+
+  <!-- Barra Superior -->
+  <header class="sticky top-0 z-40 bg-slate-900/95 backdrop-blur border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <button id="btn-mobile-menu" type="button" class="lg:hidden p-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-200 hover:bg-slate-700">☰</button>
+        <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-400 font-extrabold text-sm shrink-0">MH</div>
+        <div class="truncate">
+          <span class="font-bold text-white text-sm md:text-base">MiHogar &amp; HogarCoreServer</span>
+          <span class="hidden sm:inline-block ml-2 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v4.2.1 Docs</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <input id="doc-search" type="text" placeholder="Filtrar secciones..."
+          class="w-36 sm:w-56 px-3 py-1.5 text-xs rounded-lg bg-slate-800 border border-slate-700 text-white placeholder-slate-400 focus:outline-none focus:border-sky-500" />
+        <a href="#compilar-android" class="hidden sm:inline-flex px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition">
+          Compilar Android &amp; Server
+        </a>
+      </div>
     </div>
-    <details>
-      <summary>Arrancar el servidor</summary>
-      <pre><code>cd server-core
-./gradlew run</code></pre>
-      <p>El panel administrativo estará disponible en <code>http://&lt;IP&gt;:8080/admin</code>.</p>
-    </details>
-  </main>
+  </header>
+
+  <div class="max-w-7xl mx-auto flex min-h-[calc(100vh-3.5rem)] relative">
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="hidden lg:block w-64 shrink-0 border-r border-slate-800 bg-slate-900/60 p-4 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto z-30">
+      <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2 px-2">Contenido</div>
+      <nav id="sidebar-nav" class="space-y-1 text-xs font-medium">
+        <a href="#arquitectura" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">1. Arquitectura General</a>
+        <a href="#app-android" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">2. App Android (MiHogar)</a>
+        <a href="#privacidad" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">3. Privacidad y Precio Aparente</a>
+        <a href="#ocr-lider" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">4. OCR Boletas y Precios</a>
+        <a href="#servidor" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">5. Servidor y Admin Dashboard</a>
+        <a href="#api-rest" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">6. Endpoints API REST &amp; PIN</a>
+        <a href="#estructura" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">7. Estructura y Archivos</a>
+        <a href="#compilar-android" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">8. Compilar para Android</a>
+        <a href="#correr-servidor" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">9. Correr el Servidor</a>
+        <a href="#github-pages" class="nav-link block px-3 py-2 rounded-r-lg text-slate-300 hover:bg-slate-800/80 transition">10. Publicar en GitHub Pages</a>
+      </nav>
+
+      <div class="mt-6 p-3 rounded-xl bg-slate-800/70 border border-slate-700/80 text-[11px] text-slate-300 space-y-1.5">
+        <div class="font-bold text-white">Resumen Técnico</div>
+        <div>• Cliente: Kotlin + Compose + Room</div>
+        <div>• OCR: CameraX + ML Kit Offline</div>
+        <div>• Backend: Kotlin JVM + /admin</div>
+        <div>• Auth: Username + PIN 4 dígitos</div>
+      </div>
+    </aside>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 min-w-0 px-4 sm:px-8 py-8 space-y-14 max-w-4xl">
+
+      <div id="copy-toast" class="hidden fixed bottom-5 right-5 z-50 bg-emerald-600 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-xl border border-emerald-400/40">
+        Copiado al portapapeles
+      </div>
+
+      <!-- Hero -->
+      <section class="space-y-4 border-b border-slate-800 pb-8">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">
+          Offline-First · Multi-Hogar · Modelo 3D · Admin Dashboard · PIN 4 Dígitos
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+          Documentación de MiHogar y HogarCoreServer
+        </h1>
+        <p class="text-sm sm:text-base text-slate-300 leading-relaxed">
+          Ecosistema desacoplado para presupuestar compras, escanear boletas y precios en el supermercado con cámara OCR, administrar inventario dentro del modelo 3D real de tu departamento y gestionar múltiples hogares, usuarios con PIN de 4 dígitos y todos los datos desde el Dashboard de Administración del servidor independiente.
+        </p>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+          <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+            <div class="text-lg font-bold text-sky-400">8 Sectores</div>
+            <div class="text-[11px] text-slate-400">Modelo 3D y 29 muebles</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+            <div class="text-lg font-bold text-emerald-400">OCR + PDF</div>
+            <div class="text-[11px] text-slate-400">Cámara en vivo y boletas PDF</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+            <div class="text-lg font-bold text-amber-400">Admin 3D</div>
+            <div class="text-[11px] text-slate-400">Mover habitaciones y muebles</div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-900 border border-slate-800">
+            <div class="text-lg font-bold text-fuchsia-400">OTA + PIN</div>
+            <div class="text-[11px] text-slate-400">Auto-update APK y PIN 4 dígitos</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1. Arquitectura General -->
+      <section id="arquitectura" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">1.</span> Arquitectura General</h2>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          El proyecto separa el servidor independiente (<code>HogarCoreServer.kt</code> + <code>AdminDashboard.html</code>) de la app Android (<strong>MiHogar</strong>) para permitir funcionamiento Offline-First en el teléfono y acceso REST multi-hogar para futuras aplicaciones externas.
+        </p>
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto">
+<pre class="text-xs text-sky-300 leading-relaxed">
+┌────────────────────────────────────────────────────────┐      ┌────────────────────────────────────────┐
+│              APP ANDROID: MiHogar (Cliente)            │      │      OTRAS APPS EXTERNAS / ADMIN       │
+│  • Compose + Hogar 3D desplazable/minimizable          │      │  • Dashboard 3D interactivo en /admin  │
+│  • Cámara CameraX + OCR PDF (PdfRenderer + ML Kit)     │      │  • Apps externas en GET /model3d       │
+│  • Sesión persistente (AppSessionPrefs) + OTA APK      │      │  • CRUD completo en /api/v1/admin/*    │
+└───────────────────────────┬────────────────────────────┘      └───────────────────┬────────────────────┘
+                            │  POST /api/v1/homes/{homeId}/sync                     │
+                            ▼                                                       ▼
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                         HOGAR CORE SERVER v4.2 (Backend Independiente Kotlin JVM)                      │
+│  • Múltiples hogares con Modelo 3D + Almacenamientos + Inventario + Boletas + Precios + Solicitudes    │
+│  • Control de Acceso (ACL): OWNER / MEMBER / READ_ONLY por hogar + Privacidad (Precio Aparente)        │
+│  • Auto-actualización OTA (/api/v1/app/version y /latest.apk) + Persistencia en hogar_core_data.json   │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+</pre>
+        </div>
+      </section>
+
+      <!-- 2. App Android -->
+      <section id="app-android" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">2.</span> Cómo Funciona la Aplicación Android (MiHogar)</h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
+            <h3 class="text-sm font-bold text-white">Presupuesto y Compras Agendadas</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">Define un tope mensual en CLP, compara el gasto proyectado de productos agendados y boletas pasadas, y calcula el ahorro acumulado por ofertas.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
+            <h3 class="text-sm font-bold text-white">Hogar 3D Desplazable y Minimizable</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">Renderiza los 8 sectores y sus almacenamientos amarillos tocables (<code>SafeClickableApartment3DCanvas</code>), permite minimizar la maqueta 3D para priorizar el stock visible y deslizar toda la pestaña verticalmente.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
+            <h3 class="text-sm font-bold text-white">Cámara en Vivo y Boletas PDF OCR</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">CameraX con permiso en tiempo de ejecución y modo <code>COMPATIBLE</code> (<code>FixedLiveCameraScanner</code>) + importador de boletas electrónicas PDF (<code>PdfReceiptOcrImporter</code>) con editor previo antes de guardar.</p>
+          </div>
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5">
+            <h3 class="text-sm font-bold text-white">Sesión Persistente y Auto-Update OTA</h3>
+            <p class="text-xs text-slate-300 leading-relaxed">Guarda URL del servidor, usuario autenticado y hogar activo en <code>AppSessionPrefs</code>, sincroniza bidireccionalmente con <code>FullBiDirectionalSyncManager</code> y descarga actualizaciones APK directo desde tu servidor.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Privacidad y Precio Aparente -->
+      <section id="privacidad" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">3.</span> Privacidad Multi-Usuario y "Precio Aparente"</h2>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          Cualquier objeto en stock, solicitud o línea de boleta puede configurarse como <code>PUBLIC</code>, <code>HIDDEN</code> (desaparece y descuenta su valor) o <code>CAMOUFLAGED</code> (reemplaza nombre y precio aparente ante otros usuarios).
+        </p>
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs font-semibold text-slate-300">Simular vista de boleta según usuario conectado:</div>
+            <div class="flex gap-2">
+              <button id="sim-owner" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 text-white transition">Ver como Propietario (user_1)</button>
+              <button id="sim-other" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition">Ver como Otro Usuario (user_2)</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr class="border-b border-slate-800 text-slate-400">
+                  <th class="py-2 pr-3">Producto Visible</th>
+                  <th class="py-2 pr-3">Modo Privacidad</th>
+                  <th class="py-2 text-right">Precio Visible</th>
+                </tr>
+              </thead>
+              <tbody id="privacy-sim-body" class="divide-y divide-slate-800/70"></tbody>
+              <tfoot>
+                <tr class="border-t border-slate-700 font-bold text-white">
+                  <td colspan="2" class="py-2.5">Total Boleta Mostrado al Usuario</td>
+                  <td id="privacy-sim-total" class="py-2.5 text-right text-sky-400"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. OCR Calibrado -->
+      <section id="ocr-lider" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">4.</span> OCR Calibrado para Boletas y Etiquetas de Lider</h2>
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left text-xs bg-slate-900">
+            <thead class="bg-slate-800/80 text-slate-300">
+              <tr><th class="p-3">Tipo de Captura</th><th class="p-3">Ejemplo Real Reconocido</th><th class="p-3">Campos Extraídos</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800 text-slate-300">
+              <tr><td class="p-3 font-semibold text-white">Boleta: Unitario</td><td class="p-3"><code>7801220003283 PAPA GAJOS $ 2.290</code></td><td class="p-3">EAN-13, descripción y precio ($2.290)</td></tr>
+              <tr><td class="p-3 font-semibold text-white">Boleta: Multiplicador</td><td class="p-3"><code>CODIGO: 7802910007345</code> + <code>8X750 YOG PROTEIN ARANDA$ 6.000</code></td><td class="p-3">EAN-13, cantidad (8), unitario ($750) y subtotal</td></tr>
+              <tr><td class="p-3 font-semibold text-white">Boleta: Descuentos RF</td><td class="p-3"><code>RF Precio Antes Ahora -1.000</code> / <code>RF LLeve N x $ -370</code></td><td class="p-3">Asociado al producto inmediatamente anterior</td></tr>
+              <tr><td class="p-3 font-semibold text-white">Boleta PDF Electrónica</td><td class="p-3">Páginas PDF renderizadas a 2x con <code>PdfRenderer</code> + filas alineadas</td><td class="p-3">Extracción offline revisable y editable línea por línea antes de subir</td></tr>
+              <tr><td class="p-3 font-semibold text-white">Góndola: Cartel Oferta</td><td class="p-3"><code>$5.490 | Normal: $6.490 | Ahorro: $1.000 | $10.980 x KG</code></td><td class="p-3">Oferta, normal, ahorro, precio x KG y vigencia</td></tr>
+              <tr><td class="p-3 font-semibold text-white">Góndola: Fleje Amarillo</td><td class="p-3"><code>SE NOVA CLASIC 150U | $2.290 | $763 por 100UN</code></td><td class="p-3">Nombre, precio vigente, precio x 100UN y SKU</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 5. Servidor y Admin Dashboard -->
+      <section id="servidor" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">5.</span> Servidor Independiente y Dashboard de Administración</h2>
+        <p class="text-sm text-slate-300 leading-relaxed">
+          <code>HogarCoreServer.kt</code> incluye un <strong>Dashboard de Administración Web</strong> accesible en <code>http://&lt;IP_SERVIDOR&gt;:8080/admin</code> (servido desde <code>AdminDashboard.html</code>) para gestionar todo el sistema desde el navegador:
+        </p>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+            <div class="font-bold text-white">Gestión de Usuarios y PIN de 4 Dígitos</div>
+            <p class="text-slate-300">Crea usuarios definiendo <code>username</code>, <code>displayName</code> y hogares autorizados. Se crean con <code>mustSetPin = true</code> para obligar a elegir su PIN de 4 dígitos en el primer inicio de sesión.</p>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+            <div class="font-bold text-white">Editor 3D Interactivo (Habitaciones y Almacenamientos)</div>
+            <p class="text-slate-300">Selecciona haciendo clic en el 3D o desde el selector rápido, arrastra en el piso 3D o usa el pad direccional (<code>X/Y/Z</code> con paso ajustable) para mover habitaciones completas y cada cuadro amarillo individual.</p>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+            <div class="font-bold text-white">Gestión de Inventario y Privacidad</div>
+            <p class="text-slate-300">Visualiza y edita objetos almacenados en cada mueble, stock actual y reglas de ocultamiento/camuflaje (nombre y precio aparente).</p>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+            <div class="font-bold text-white">Editor Completo de Datos</div>
+            <p class="text-slate-300">Permite modificar precios, boletas pasadas, solicitudes y el estado JSON completo (<code>PUT /api/v1/admin/state</code>), persistiendo al instante en <code>hogar_core_data.json</code>.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Endpoints API REST -->
+      <section id="api-rest" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">6.</span> Referencia de Endpoints API REST</h2>
+
+        <!-- Auth Login & Set PIN -->
+        <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div class="p-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2"><span class="method-post text-[11px] font-bold px-2 py-0.5 rounded">POST</span><code class="text-xs sm:text-sm font-semibold text-white">/api/v1/auth/login &amp; /api/v1/auth/set-pin</code></div>
+            <span class="text-[11px] text-slate-400">Flujo de 1er inicio de sesión con PIN 4 dígitos</span>
+          </div>
+          <div class="p-3.5 space-y-2">
+            <div class="relative">
+              <button type="button" data-copy="curl -X POST -H &quot;Content-Type: application/json&quot; -d '{&quot;username&quot;:&quot;admin&quot;}' http://192.168.1.50:8080/api/v1/auth/login" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-sky-300 overflow-x-auto">// 1) Primer login sin PIN -&gt; responde MUST_SET_PIN
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"username":"admin"}' http://192.168.1.50:8080/api/v1/auth/login
+
+// 2) Establecer PIN de 4 dígitos -&gt; retorna apiToken
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"username":"admin","newPin":"4829"}' http://192.168.1.50:8080/api/v1/auth/set-pin</pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Endpoints -->
+        <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div class="p-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="method-get text-[11px] font-bold px-2 py-0.5 rounded">GET</span>
+              <span class="method-post text-[11px] font-bold px-2 py-0.5 rounded">POST</span>
+              <span class="method-put text-[11px] font-bold px-2 py-0.5 rounded">PUT</span>
+              <code class="text-xs sm:text-sm font-semibold text-white">/admin · /api/v1/admin/users · /api/v1/admin/state</code>
+            </div>
+            <span class="text-[11px] text-slate-400">Dashboard Admin y CRUD total</span>
+          </div>
+          <div class="p-3.5 space-y-2">
+            <div class="relative">
+              <button type="button" data-copy="curl -X POST -H &quot;Content-Type: application/json&quot; -d '{&quot;username&quot;:&quot;camila&quot;,&quot;displayName&quot;:&quot;Camila&quot;,&quot;homeRoles&quot;:{&quot;depto_principal&quot;:&quot;MEMBER&quot;}}' http://192.168.1.50:8080/api/v1/admin/users" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-amber-300 overflow-x-auto">// Crear usuario (obliga PIN de 4 dígitos en primer login)
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"username":"camila","displayName":"Camila","homeRoles":{"depto_principal":"MEMBER"}}' \
+  http://192.168.1.50:8080/api/v1/admin/users
+
+// Leer o sobrescribir todos los datos del servidor (modelo 3D, stock, boletas, precios)
+GET /api/v1/admin/state   |   PUT /api/v1/admin/state</pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- Homes & Sync Endpoints -->
+        <div class="rounded-xl bg-slate-900 border border-slate-800 overflow-hidden">
+          <div class="p-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="method-get text-[11px] font-bold px-2 py-0.5 rounded">GET</span>
+              <span class="method-post text-[11px] font-bold px-2 py-0.5 rounded">POST</span>
+              <code class="text-xs sm:text-sm font-semibold text-white">/api/v1/homes · /homes/{id}/model3d · /homes/{id}/sync</code>
+            </div>
+            <span class="text-[11px] text-slate-400">Multi-Hogar, Apps Externas y Sync Offline-First</span>
+          </div>
+          <div class="p-3.5 space-y-2">
+            <div class="relative">
+              <button type="button" data-copy="curl -H &quot;Authorization: Bearer token-admin-local&quot; http://192.168.1.50:8080/api/v1/homes/depto_principal/model3d" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-emerald-300 overflow-x-auto">GET  /api/v1/health                        (Estado del servidor)
+GET  /api/v1/homes                         (Lista hogares permitidos para el usuario)
+GET  /api/v1/homes/{homeId}/model3d        (Modelo 3D + objetos filtrados por privacidad)
+POST /api/v1/homes/{homeId}/sync           (Sincronización bidireccional completa: 3D, stock, boletas, solicitudes)
+GET  /api/v1/app/version                   (Consulta última versión APK disponible para OTA)
+GET  /api/v1/app/latest.apk                (Descarga directa del APK desde server-core/apk/)</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Estructura del Proyecto -->
+      <section id="estructura" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">7.</span> Estructura del Proyecto y Archivos de Código</h2>
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto">
+<pre class="text-xs text-slate-300 leading-relaxed">
+MiHogar/
+├── docs/                                    # Sitio web para GitHub Pages
+│   ├── index.html                           # Esta documentación interactiva
+│   └── Modelo_3D_Mi_Departamento.html       # Visor 3D interactivo (Three.js)
+├── server-core/                             # Servidor Independiente (Multi-Hogar / Multi-App)
+│   ├── build.gradle.kts                     # Configuración Kotlin JVM del servidor
+│   ├── AdminDashboard.html                  # Panel 3D interactivo servido en /admin
+│   ├── hogar_core_data.json                 # Persistencia automática en disco
+│   ├── apk/
+│   │   ├── version.json                     # Metadatos de versión OTA (versionCode, versionName)
+│   │   └── app-debug.apk                    # APK servido en /api/v1/app/latest.apk
+│   └── src/main/kotlin/cl/hogar/coreserver/
+│       ├── HogarCoreServer.kt               # API REST, Auth PIN 4 dígitos, ACLs y CRUD Admin
+│       └── OtaUpdateEndpoints.kt            # Endpoints OTA /api/v1/app/version y /latest.apk
+└── android-app/                             # Cliente Android Offline-First (MiHogar)
+    └── app/
+        ├── build.gradle.kts                 # Compose, Room, CameraX, ML Kit, OkHttp
+        └── src/main/
+            ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
+            ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA
+            └── java/cl/hogar/superapp/
+                ├── MainActivityAndScreens.kt        # Pantallas Compose: Gastos, OCR/PDF, Hogar 3D, Solicitudes, Servidor/OTA
+                ├── data/local/
+                │   ├── DatabaseEntitiesAndDao.kt    # Esquema Room v3 + upserts no destructivos
+                │   └── MiDepartamento3DSeeder.kt    # Modelo 3D real idempotente (8 sectores, 29 ubicaciones)
+                ├── data/ocr_and_sync/
+                │   ├── LiderOcrAndCameraScanner.kt  # Parsers Lider OCR (boletas + flejes)
+                │   ├── ServerAuthClient.kt          # Selector de usuarios y auth por PIN 4 dígitos
+                │   └── SessionPdfSyncAndOta.kt      # AppSessionPrefs, PdfReceiptOcrImporter, Sync completo y OTA
+                └── ui/
+                    ├── auth/ServerUserSwitcherDialog.kt      # Diálogo multiusuario + primer PIN
+                    └── components/CameraPdfAnd3DComponents.kt # Cámara compatible, editor PDF y visor 3D seguro
+</pre>
+        </div>
+      </section>
+
+      <!-- 8. Compilar para Celulares Android -->
+      <section id="compilar-android" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">8.</span> Instrucciones Paso a Paso para Compilar para Celulares Android</h2>
+
+        <div class="space-y-3 text-xs text-slate-300">
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+            <h3 class="text-sm font-bold text-white">Paso 1: Requisitos en tu Computador</h3>
+            <ul class="list-disc pl-5 space-y-1">
+              <li>Instala <strong>Android Studio Ladybug (2024.2.1) o superior</strong> con Android SDK 35 y Build-Tools.</li>
+              <li>Verifica que el proyecto use <strong>JDK 17</strong> (<em>Settings → Build, Execution, Deployment → Build Tools → Gradle</em>).</li>
+            </ul>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+            <h3 class="text-sm font-bold text-white">Paso 2: Crear el Proyecto y Configurar Permisos</h3>
+            <ol class="list-decimal pl-5 space-y-1">
+              <li>Crea un proyecto <strong>Empty Activity (Jetpack Compose)</strong> con paquete <code>cl.hogar.superapp</code> y <code>minSdk = 26</code>.</li>
+              <li>Reemplaza <code>app/build.gradle.kts</code> con el archivo <code>build.gradle.kts</code> del proyecto y pulsa <strong>Sync Now</strong>.</li>
+              <li>Copia los archivos Kotlin dentro de <code>app/src/main/java/cl/hogar/superapp/</code> respetando los paquetes.</li>
+              <li>Agrega permisos de cámara, red y tráfico HTTP local en <code>app/src/main/AndroidManifest.xml</code>:</li>
+            </ol>
+            <div class="relative">
+              <button type="button" data-copy="&lt;uses-permission android:name=&quot;android.permission.CAMERA&quot; /&gt;&#10;&lt;uses-permission android:name=&quot;android.permission.INTERNET&quot; /&gt;&#10;&lt;application android:usesCleartextTraffic=&quot;true&quot; ... &gt;" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-sky-300 overflow-x-auto">&lt;uses-permission android:name="android.permission.CAMERA" /&gt;
+&lt;uses-permission android:name="android.permission.INTERNET" /&gt;
+&lt;uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /&gt;
+
+&lt;!-- Permite conectar a tu servidor local por http://192.168.x.x:8080 y usar FileProvider OTA --&gt;
+&lt;application android:usesCleartextTraffic="true" ... &gt;
+  &lt;provider android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.provider" ... /&gt;
+&lt;/application&gt;
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+            <h3 class="text-sm font-bold text-white">Paso 3: Activar tu Celular y Generar el APK Instalable</h3>
+            <ol class="list-decimal pl-5 space-y-1">
+              <li>En tu celular Android ve a <strong>Ajustes → Acerca del teléfono</strong> y toca 7 veces <strong>Número de compilación</strong>.</li>
+              <li>Entra a <strong>Opciones de desarrollador</strong> y activa <strong>Depuración por USB</strong>.</li>
+              <li>Conecta el celular por USB y ejecuta cualquiera de estos comandos desde la carpeta <code>android-app/</code>:</li>
+            </ol>
+            <div class="relative">
+              <button type="button" data-copy="# Instalar directamente en tu celular conectado por USB&#10;./gradlew installDebug&#10;&#10;# O generar el archivo APK para pasarlo manualmente a otros celulares&#10;./gradlew assembleDebug&#10;# El APK queda en: app/build/outputs/apk/debug/app-debug.apk" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-emerald-300 overflow-x-auto"># Instalar directamente en tu celular conectado por USB
+./gradlew installDebug
+
+# O generar el archivo APK para compartirlo e instalarlo en otros celulares
+./gradlew assembleDebug
+# Ruta del APK generado: app/build/outputs/apk/debug/app-debug.apk</pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9. Correr el Servidor -->
+      <section id="correr-servidor" class="doc-section space-y-4">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">9.</span> Instrucciones Paso a Paso para Correr el Servidor (HogarCoreServer)</h2>
+
+        <div class="space-y-3 text-xs text-slate-300">
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+            <h3 class="text-sm font-bold text-white">Paso 1: Configurar <code>server-core/build.gradle.kts</code></h3>
+            <p>Crea un directorio independiente <code>server-core/</code> con <code>HogarCoreServer.kt</code> en <code>src/main/kotlin/cl/hogar/coreserver/</code>, copia <code>AdminDashboard.html</code> en la raíz de <code>server-core/</code> y usa este archivo Gradle:</p>
+            <div class="relative">
+              <button type="button" data-copy="plugins {&#10;    kotlin(&quot;jvm&quot;) version &quot;2.0.20&quot;&#10;    kotlin(&quot;plugin.serialization&quot;) version &quot;2.0.20&quot;&#10;    application&#10;}&#10;repositories { mavenCentral() }&#10;dependencies {&#10;    implementation(&quot;org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3&quot;)&#10;}&#10;application {&#10;    mainClass.set(&quot;cl.hogar.coreserver.HogarCoreServerKt&quot;)&#10;}" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-sky-300 overflow-x-auto">plugins {
+    kotlin("jvm") version "2.0.20"
+    kotlin("plugin.serialization") version "2.0.20"
+    application
+}
+repositories { mavenCentral() }
+dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+}
+application {
+    mainClass.set("cl.hogar.coreserver.HogarCoreServerKt")
+}</pre>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
+            <h3 class="text-sm font-bold text-white">Paso 2: Iniciar el Servidor y Abrir el Dashboard Admin</h3>
+            <div class="relative">
+              <button type="button" data-copy="cd server-core&#10;./gradlew run&#10;&#10;# Ver tu IP local (Windows: ipconfig | Linux/Mac: ip a o ifconfig)&#10;# Abrir Dashboard Admin en tu navegador: http://localhost:8080/admin&#10;# Ingresar en la app Android: http://&lt;TU_IP_LOCAL&gt;:8080" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-emerald-300 overflow-x-auto">cd server-core
+./gradlew run
+
+# Ver tu IP local (Windows: ipconfig | Linux/Mac: ip a o ifconfig)
+# Abrir Dashboard Admin en navegador: http://localhost:8080/admin
+# Configurar en la app Android (pestaña Servidor): http://&lt;TU_IP_LOCAL&gt;:8080</pre>
+            </div>
+            <p class="text-[11px] text-amber-300">Nota de red local: Asegúrate de permitir el puerto TCP <code>8080</code> en el Firewall de tu computador para que los celulares conectados al mismo Wi-Fi puedan sincronizarse.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 10. Publicar en GitHub Pages -->
+      <section id="github-pages" class="doc-section space-y-4 pb-12">
+        <h2 class="text-2xl font-bold text-white flex items-center gap-2"><span class="text-sky-400">10.</span> Publicar esta Documentación en GitHub Pages</h2>
+        <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 space-y-2">
+          <ol class="list-decimal pl-5 space-y-1.5">
+            <li>Copia este archivo <code>index.html</code> dentro de la carpeta <code>docs/</code> de tu repositorio de GitHub.</li>
+            <li>Haz <code>git add docs/index.html &amp;&amp; git commit -m "Docs GitHub Pages" &amp;&amp; git push</code>.</li>
+            <li>En GitHub abre <strong>Settings → Pages → Build and deployment</strong>, selecciona <strong>Deploy from a branch</strong>, elige <code>main</code> y la carpeta <code>/docs</code>, y pulsa <strong>Save</strong>.</li>
+          </ol>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    // Simulador de privacidad
+    const SAMPLE_RECEIPT_ITEMS = [
+      { realName: 'PAPA GAJOS (7801220003283)', realPrice: 2290, mode: 'PUBLIC', apparentName: null, apparentPrice: null },
+      { realName: 'FILETE MERLUZA APAN 500GR (Con rebaja -$1.000)', realPrice: 5490, mode: 'PUBLIC', apparentName: null, apparentPrice: null },
+      { realName: 'CAJA BOMBONES REGALO SORPRESA', realPrice: 18990, mode: 'CAMOUFLAGED', apparentName: 'ARROZ GRADO 2 1KG', apparentPrice: 1290 },
+      { realName: 'RESERVA PERSONAL PRIVADA', realPrice: 12500, mode: 'HIDDEN', apparentName: null, apparentPrice: 0 }
+    ];
+
+    const simOwnerBtn = document.getElementById('sim-owner');
+    const simOtherBtn = document.getElementById('sim-other');
+    const simBody = document.getElementById('privacy-sim-body');
+    const simTotal = document.getElementById('privacy-sim-total');
+
+    function formatClp(val) { return '$' + Number(val).toLocaleString('es-CL'); }
+
+    function renderPrivacySim(isOwner) {
+      simBody.innerHTML = '';
+      let total = 0;
+      simOwnerBtn.className = isOwner
+        ? 'px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 text-white transition'
+        : 'px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition';
+      simOtherBtn.className = !isOwner
+        ? 'px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-600 text-white transition'
+        : 'px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition';
+
+      SAMPLE_RECEIPT_ITEMS.forEach(item => {
+        if (!isOwner && item.mode === 'HIDDEN') return;
+        const shownName = (isOwner || item.mode === 'PUBLIC') ? item.realName : item.apparentName;
+        const shownPrice = (isOwner || item.mode === 'PUBLIC') ? item.realPrice : item.apparentPrice;
+        total += shownPrice;
+        const badgeColor = item.mode === 'PUBLIC'
+          ? 'bg-emerald-500/15 text-emerald-300'
+          : (item.mode === 'CAMOUFLAGED' ? 'bg-amber-500/15 text-amber-300' : 'bg-rose-500/15 text-rose-300');
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="py-2 pr-3 text-slate-200">${shownName}</td>
+          <td class="py-2 pr-3"><span class="px-2 py-0.5 rounded text-[10px] font-semibold ${badgeColor}">${isOwner ? item.mode : 'PUBLIC'}</span></td>
+          <td class="py-2 text-right font-mono text-slate-100">${formatClp(shownPrice)}</td>
+        `;
+        simBody.appendChild(tr);
+      });
+      simTotal.textContent = formatClp(total);
+    }
+
+    simOwnerBtn.addEventListener('click', () => renderPrivacySim(true));
+    simOtherBtn.addEventListener('click', () => renderPrivacySim(false));
+    renderPrivacySim(true);
+
+    // Menú móvil, búsqueda y botones copiar
+    const sidebar = document.getElementById('sidebar');
+    document.getElementById('btn-mobile-menu').addEventListener('click', () => {
+      sidebar.classList.toggle('hidden');
+      sidebar.classList.toggle('fixed');
+      sidebar.classList.toggle('inset-y-14');
+      sidebar.classList.toggle('left-0');
+    });
+
+    const docSearch = document.getElementById('doc-search');
+    const sections = Array.from(document.querySelectorAll('.doc-section'));
+    docSearch.addEventListener('input', () => {
+      const q = docSearch.value.trim().toLowerCase();
+      sections.forEach(sec => { sec.style.display = (!q || sec.textContent.toLowerCase().includes(q)) ? '' : 'none'; });
+    });
+
+    const toast = document.getElementById('copy-toast');
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => toast.classList.add('hidden'), 2000);
+    }
+
+    document.querySelectorAll('.copy-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const text = btn.getAttribute('data-copy') || '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => showToast('Copiado al portapapeles')).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      });
+    });
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+      showToast('Copiado al portapapeles');
+    }
+
+    const navLinks = Array.from(document.querySelectorAll('.nav-link'));
+    navLinks.forEach(link => {
+      link.addEventListener('click', () => {
+        navLinks.forEach(l => l.classList.remove('active'));
+        link.classList.add('active');
+        if (window.innerWidth < 1024) sidebar.classList.add('hidden');
+      });
+    });
+  </script>
 </body>
 </html>

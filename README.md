@@ -1,2 +1,131 @@
-# MiHogar
-Servidor y Aplicacion para mi hogar
+# MiHogar & HogarCoreServer
+
+Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicado en una **maqueta 3D real del departamento**, escaneo de precios y boletas con **CameraX + ML Kit OCR**, importación de **boletas electrónicas en PDF**, control de privacidad multi-usuario (**Precio Aparente**), panel de administración web 3D en vivo y **auto-actualización OTA** de la app Android desde tu propio servidor local.
+
+---
+
+## Características Principales
+
+### 1. App Android (`android-app/`)
+- **Gastos y Boletas**: Historial de compras y totales calculados dinámicamente según la visibilidad de cada ítem (`PUBLIC`, `HIDDEN`, `CAMOUFLAGED` con nombre y precio aparente).
+- **Cámara OCR y Boletas PDF**:
+  - **Cámara en vivo** (`FixedLiveCameraScanner`) con solicitud de permiso en tiempo de ejecución y modo `COMPATIBLE` para evitar pantalla negra.
+  - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` (2x) + ML Kit OCR con reconstrucción tabular de filas y editor previo línea por línea antes de guardar y sincronizar.
+  - Parsers calibrados para flejes de góndola y boletas de Lider Chile (`LiderShelfTagOcrParser`, `LiderReceiptOcrParser`).
+- **Hogar 3D y Stock**:
+  - Pestaña completamente **desplazable verticalmente** y **minimizable** (`Minimizar 3D` / `Mostrar 3D`) para priorizar la lista de stock visible.
+  - Visor 3D interactivo (`SafeClickableApartment3DCanvas`): rota con gestos y toca cualquier **cuadro amarillo** (mueble/almacenamiento) para ver sus compartimentos y los productos guardados en su interior.
+  - Seeder idempotente (`MiDepartamento3DSeeder`) con 8 habitaciones/sectores y 29 ubicaciones reales.
+- **Solicitudes de Compra Multi-Usuario**: Cualquier integrante puede solicitar artículos (públicos, camuflados o privados) y aprobarlos sincronizando en tiempo real con el hogar.
+- **Sesión Persistente & OTA**:
+  - `AppSessionPrefs` recuerda la URL del servidor, usuario autenticado (`userId`, `apiToken`) y hogar activo al cerrar la app.
+  - `FullBiDirectionalSyncManager` sincroniza bidireccionalmente sectores 3D, almacenamientos, inventario, precios, boletas y solicitudes sin pérdida por cascadas en Room.
+  - `SelfHostedApkUpdater` consulta `/api/v1/app/version`, descarga `/api/v1/app/latest.apk` y abre el instalador nativo de Android vía `FileProvider`.
+
+### 2. Servidor Independiente y Admin Dashboard (`server-core/`)
+- **Backend Kotlin JVM** (`HogarCoreServer.kt`): API REST sin dependencias pesadas usando `com.sun.net.httpserver.HttpServer` y persistencia atómica en `server-core/hogar_core_data.json`.
+- **Dashboard Web 3D** (`GET /admin` -> `AdminDashboard.html`):
+  - **Vista 3D Three.js interactiva**: haz clic en cualquier habitación o cuadro amarillo para seleccionarlo, arrástralo directamente sobre el piso 3D (`✋ Arrastrar Seleccionado en 3D` o `Shift + Arrastrar`) o muévelo con precisión mediante el **pad direccional (`X / Y / Z`)** con paso configurable (`0.05m`, `0.1m`, `0.25m`, `0.5m`).
+  - Al mover una habitación/sector, todos sus almacenamientos amarillos se mueven automáticamente con ella.
+  - **Gestión de Stock**: crea, edita (nombre, cantidad, ubicación, visibilidad) o elimina objetos sincronizados al instante.
+  - **Usuarios y PIN de 4 Dígitos**: crea usuarios con `mustSetPin = true` para exigirles configurar su PIN en el primer login, resetea PINs y asigna roles por hogar (`OWNER`, `MEMBER`, `READ_ONLY`).
+  - **Editor JSON Completo**: inspección y edición directa del estado completo del servidor.
+
+---
+
+## Estructura del Repositorio
+
+```text
+MiHogar/
+├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
+│   └── app/
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.2.1 / versionCode 4)
+│       └── src/main/
+│           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
+│           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA
+│           └── java/cl/hogar/superapp/
+│               ├── MainActivityAndScreens.kt
+│               ├── data/local/
+│               │   ├── DatabaseEntitiesAndDao.kt
+│               │   └── MiDepartamento3DSeeder.kt
+│               ├── data/ocr_and_sync/
+│               │   ├── LiderOcrAndCameraScanner.kt
+│               │   ├── ServerAuthClient.kt
+│               │   └── SessionPdfSyncAndOta.kt
+│               └── ui/
+│                   ├── auth/ServerUserSwitcherDialog.kt
+│                   └── components/CameraPdfAnd3DComponents.kt
+├── server-core/                             # Servidor JVM independiente + Admin Dashboard
+│   ├── build.gradle.kts
+│   ├── AdminDashboard.html                  # Panel de administración web 3D v2.0
+│   ├── hogar_core_data.json                 # Base de datos JSON persistente
+│   ├── apk/
+│   │   └── version.json                     # Metadatos OTA (coloca aquí app-debug.apk para OTA)
+│   └── src/main/kotlin/cl/hogar/coreserver/
+│       ├── HogarCoreServer.kt
+│       └── OtaUpdateEndpoints.kt
+└── docs/                                    # Documentación y maqueta 3D para GitHub Pages
+    ├── index.html
+    └── Modelo_3D_Mi_Departamento.html
+```
+
+---
+
+## Inicio Rápido
+
+### 1. Levantar el Servidor (`HogarCoreServer`)
+Requiere **JDK 21**.
+
+```bash
+cd server-core
+./gradlew run
+```
+
+- Dashboard de Administración: `http://localhost:8080/admin`
+- Health check: `http://localhost:8080/api/v1/health`
+- Propiedades opcionales de arranque: `-Dhogar.port=8080` y `-Dhogar.db.file=/ruta/a/datos.json`.
+- Asegúrate de permitir el puerto TCP `8080` en el firewall local para que los teléfonos en la misma red Wi-Fi puedan sincronizar usando `http://<TU_IP_LOCAL>:8080`.
+
+### 2. Compilar e Instalar la App Android (`MiHogar`)
+Requiere **Android SDK 35** y **JDK 21** (con `android-app/local.properties` apuntando a `sdk.dir`).
+
+```bash
+cd android-app
+
+# Generar APK debug en app/build/outputs/apk/debug/app-debug.apk
+./gradlew assembleDebug
+
+# O instalar directamente en un celular conectado por USB con Depuración USB activa
+./gradlew installDebug
+```
+
+### 3. Publicar Actualizaciones OTA para los Teléfonos
+1. Incrementa `versionCode` y `versionName` en `android-app/app/build.gradle.kts` y compila `./gradlew assembleDebug`.
+2. Copia el APK generado a `server-core/apk/app-debug.apk`.
+3. Actualiza `server-core/apk/version.json` con el nuevo `versionCode`, `versionName` y `changelog`.
+4. En la app Android, entra a la pestaña **Servidor → Buscar Actualización en Servidor → Descargar e Instalar**.
+
+---
+
+## Resumen de Endpoints API REST
+
+| Método | Ruta | Descripción |
+| :--- | :--- | :--- |
+| `GET` | `/api/v1/health` | Estado del servicio |
+| `GET` | `/admin` | Sirve `AdminDashboard.html` |
+| `GET` | `/api/v1/auth/users` | Lista pública de usuarios (`username`, `displayName`, `mustSetPin`) |
+| `POST` | `/api/v1/auth/login` | Login con PIN o respuesta `MUST_SET_PIN` en primer ingreso |
+| `POST` | `/api/v1/auth/set-pin` | Configura PIN de 4 dígitos (SHA-256) y entrega `apiToken` |
+| `GET` / `PUT` | `/api/v1/admin/state` | Lee o reemplaza el estado completo del servidor |
+| `POST` / `PUT` / `DELETE` | `/api/v1/admin/users` | Administración de usuarios y reseteo de PIN |
+| `GET` | `/api/v1/homes` | Lista los hogares permitidos para el usuario autenticado |
+| `GET` | `/api/v1/homes/{homeId}/model3d` | Modelo 3D e inventario filtrado por privacidad |
+| `POST` | `/api/v1/homes/{homeId}/sync` | Sincronización bidireccional completa del hogar |
+| `GET` | `/api/v1/app/version` | Versión más reciente disponible para OTA |
+| `GET` | `/api/v1/app/latest.apk` | Descarga del archivo APK para actualización OTA |
+
+---
+
+## Documentación Detallada
+
+Consulta [docs/index.html](docs/index.html) para la guía técnica interactiva (arquitectura, simulador de privacidad, ejemplos de OCR y referencia de endpoints) y [docs/Modelo_3D_Mi_Departamento.html](docs/Modelo_3D_Mi_Departamento.html) para el visor 3D independiente del departamento.
