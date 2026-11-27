@@ -348,16 +348,20 @@ fun HogarSuperAppV2(
         }
     }
 
-    // Chequeo horario en primer plano mientras la app esté abierta (complementa JobScheduler cada 1 hora)
+    // Sincronización periódica cada 30s (para avisos rápidos de nuevas solicitudes) y chequeo OTA cada 1h en primer plano
     LaunchedEffect(manualServerUrl, activeHomeId, activeUserId, activeApiToken) {
         while (true) {
-            delay(TimeUnit.HOURS.toMillis(1))
+            delay(30_000L)
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-                    val currentCode = PackageInfoCompat.getLongVersionCode(pInfo).toInt()
-                    apkUpdater.checkForUpdate(manualServerUrl, currentCode, activeApiToken).onSuccess { info ->
-                        if (info != null) HogarNotificationHelper.notifyUpdateAvailable(context, info)
+                    val now = System.currentTimeMillis()
+                    if (now - sessionPrefs.getLastOtaCheckMillis() >= TimeUnit.HOURS.toMillis(1)) {
+                        val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+                        val currentCode = PackageInfoCompat.getLongVersionCode(pInfo).toInt()
+                        apkUpdater.checkForUpdate(manualServerUrl, currentCode, activeApiToken).onSuccess { info ->
+                            sessionPrefs.setLastOtaCheckMillis(now)
+                            if (info != null) HogarNotificationHelper.notifyUpdateAvailable(context, info)
+                        }
                     }
                     if (activeApiToken.isNotBlank()) {
                         val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)

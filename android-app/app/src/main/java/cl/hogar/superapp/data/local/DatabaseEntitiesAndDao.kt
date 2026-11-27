@@ -416,6 +416,24 @@ data class PurchaseRequestEntity(
     fun isBought(): Boolean =
         status == RequestStatus.COMPRADA || status == RequestStatus.APROBADA_LEGACY
 
+    fun itemsSummaryText(): String {
+        val parsed = parsedItems()
+        return if (parsed.isNotEmpty()) {
+            parsed.joinToString(", ") { "${it.quantity}x ${it.name}" }
+        } else {
+            requestedItemName
+        }
+    }
+
+    fun shouldNotifyHouseholdMember(viewerUserId: String): Boolean {
+        return !isDeleted &&
+            !isBought() &&
+            resolvedScope() == RequestScope.EVERYONE &&
+            requesterUserId.isNotBlank() &&
+            viewerUserId.isNotBlank() &&
+            requesterUserId != viewerUserId
+    }
+
     fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (isDeleted) return true
         if (!isBought()) return false

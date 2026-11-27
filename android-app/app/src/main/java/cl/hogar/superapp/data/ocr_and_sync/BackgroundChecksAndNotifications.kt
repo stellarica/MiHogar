@@ -48,7 +48,7 @@ object HogarNotificationHelper {
             "Solicitudes de Compra",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Avisa cuando alguien del hogar compra un producto que solicitaste."
+            description = "Avisa cuando alguien solicita comprar productos o cuando compran tu solicitud."
         }
         manager.createNotificationChannel(updatesChannel)
         manager.createNotificationChannel(requestsChannel)
@@ -105,12 +105,7 @@ object HogarNotificationHelper {
         ensureChannels(context)
         if (!canPostNotifications(context)) return
 
-        val items = req.parsedItems()
-        val summary = if (items.isNotEmpty()) {
-            items.joinToString(", ") { "${it.quantity}x ${it.name}" }
-        } else {
-            req.requestedItemName
-        }
+        val summary = req.itemsSummaryText()
         val buyerText = req.boughtByName?.takeIf { it.isNotBlank() } ?: "Alguien del hogar"
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -141,6 +136,49 @@ object HogarNotificationHelper {
             )
         }
     }
+
+    @SuppressLint("MissingPermission")
+    fun notifyNewPurchaseRequest(
+        context: Context,
+        req: PurchaseRequestEntity,
+        isUpdate: Boolean = false
+    ) {
+        ensureChannels(context)
+        if (!canPostNotifications(context)) return
+
+        val summary = req.itemsSummaryText()
+        val requesterText = req.requesterName.ifBlank { "Alguien del hogar" }
+        val title = if (isUpdate) "Solicitud de compra actualizada" else "Nueva solicitud de compra"
+        val line = if (isUpdate) "$requesterText actualizó: $summary" else "$requesterText pidió: $summary"
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_tab", 3)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            (req.requestId and 0x7FFF).toInt() + 6000,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(context, CHANNEL_REQUESTS)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(line)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(line))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(
+                3000 + ((req.requestId % 10000L).toInt()),
+                notif
+            )
+        }
+    }
 }
 
 class HourlyUpdateAndSyncJobService : JobService() {
@@ -152,17 +190,22 @@ class HourlyUpdateAndSyncJobService : JobService() {
         scope.launch {
             try {
                 val ctx = applicationContext
-                val session = AppSessionPrefs(ctx).load()
+                val prefs = AppSessionPrefs(ctx)
+                val session = prefs.load()
+                val now = System.currentTimeMillis()
                 val pInfo = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
                 val installedCode = PackageInfoCompat.getLongVersionCode(pInfo).toInt()
 
-                val updater = SelfHostedApkUpdater(ctx)
-                updater.checkForUpdate(session.serverBaseUrl, installedCode, session.apiToken)
-                    .onSuccess { info ->
-                        if (info != null) {
-                            HogarNotificationHelper.notifyUpdateAvailable(ctx, info)
+                if (now - prefs.getLastOtaCheckMillis() >= TimeUnit.MINUTES.toMillis(55)) {
+                    val updater = SelfHostedApkUpdater(ctx)
+                    updater.checkForUpdate(session.serverBaseUrl, installedCode, session.apiToken)
+                        .onSuccess { info ->
+                            prefs.setLastOtaCheckMillis(now)
+                            if (info != null) {
+                                HogarNotificationHelper.notifyUpdateAvailable(ctx, info)
+                            }
                         }
-                    }
+                }
 
                 if (session.apiToken.isNotBlank()) {
                     val dao = AppDatabase.getInstance(ctx).hogarDao()
@@ -175,7 +218,7 @@ class HourlyUpdateAndSyncJobService : JobService() {
                     )
                 }
             } catch (e: Exception) {
-                Log.w("HourlyUpdateJob", "Error en chequeo horario: ${e.message}")
+                Log.w("HourlyUpdateJob", "Error en chequeo periódico: ${e.message}")
             } finally {
                 jobFinished(params, false)
             }
@@ -191,14 +234,16 @@ class HourlyUpdateAndSyncJobService : JobService() {
 
     companion object {
         private const val JOB_ID = 4201
+        private val SYNC_INTERVAL_MILLIS = TimeUnit.MINUTES.toMillis(15)
 
         fun scheduleHourly(context: Context) {
             val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-            if (scheduler.getPendingJob(JOB_ID) != null) return
+            val existing = scheduler.getPendingJob(JOB_ID)
+            if (existing != null && existing.intervalMillis == SYNC_INTERVAL_MILLIS) return
             val component = ComponentName(context, HourlyUpdateAndSyncJobService::class.java)
             val jobInfo = JobInfo.Builder(JOB_ID, component)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(TimeUnit.HOURS.toMillis(1))
+                .setPeriodic(SYNC_INTERVAL_MILLIS)
                 .setPersisted(true)
                 .build()
             scheduler.schedule(jobInfo)

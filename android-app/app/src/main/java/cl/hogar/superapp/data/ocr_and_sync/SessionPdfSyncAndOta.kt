@@ -124,6 +124,20 @@ class AppSessionPrefs(context: Context) {
     fun markRequestFulfillmentNotified(userId: String, requestId: Long) {
         prefs.edit().putBoolean("req_fulfilled_notified_${userId}_$requestId", true).apply()
     }
+
+    fun getNotifiedPendingRequestSignature(userId: String, requestId: Long): String? =
+        prefs.getString("req_pending_sig_${userId}_$requestId", null)
+
+    fun setNotifiedPendingRequestSignature(userId: String, requestId: Long, signature: String) {
+        prefs.edit().putString("req_pending_sig_${userId}_$requestId", signature).apply()
+    }
+
+    fun getLastOtaCheckMillis(): Long =
+        prefs.getLong("last_ota_check_millis", 0L)
+
+    fun setLastOtaCheckMillis(millis: Long) {
+        prefs.edit().putLong("last_ota_check_millis", millis).apply()
+    }
 }
 
 // =========================================================================
@@ -774,8 +788,10 @@ class FullBiDirectionalSyncManager(
                     dao.deleteSyncedReceiptsNotIn(homeId, keptReceiptIds.distinct())
                 }
 
-                // 5) Aplicar solicitudes de compra, notificar si compraron una solicitud del usuario y podar > 7 días
+                // 5) Aplicar solicitudes de compra, notificar nuevas/compradas y podar > 7 días
                 val sessionPrefs = appContext?.let { AppSessionPrefs(it) }
+                val existingLocalById = dao.getRequestsForHomeOnce(homeId).associateBy { it.requestId }
+                val nowMillis = System.currentTimeMillis()
                 remote.purchaseRequests.forEach { reqItem ->
                     val normalizedStatus = if (reqItem.status == "APROBADA") "COMPRADA" else reqItem.status
                     val normalizedReq = reqItem.copy(
@@ -783,12 +799,34 @@ class FullBiDirectionalSyncManager(
                         status = normalizedStatus,
                         syncStatus = SyncState.SYNCED
                     )
-                    if (!normalizedReq.isDeleted && normalizedReq.isBought() && normalizedReq.requesterUserId == userId) {
-                        if (appContext != null && sessionPrefs != null && !sessionPrefs.wasRequestFulfillmentNotified(userId, normalizedReq.requestId)) {
-                            if (normalizedReq.boughtByUserId != userId) {
-                                HogarNotificationHelper.notifyRequestFulfilled(appContext, normalizedReq)
+                    if (appContext != null && sessionPrefs != null) {
+                        if (normalizedReq.shouldNotifyHouseholdMember(userId)) {
+                            val currentSig = normalizedReq.itemsSummaryText().trim()
+                            val prevSig = sessionPrefs.getNotifiedPendingRequestSignature(userId, normalizedReq.requestId)
+                            val existingLocal = existingLocalById[normalizedReq.requestId]
+                            val isLegacyAlreadySynced = prevSig == null &&
+                                existingLocal != null &&
+                                existingLocal.syncStatus == SyncState.SYNCED &&
+                                existingLocal.itemsSummaryText().trim() == currentSig &&
+                                (nowMillis - normalizedReq.updatedAtMillis) > 24L * 60L * 60L * 1000L
+                            if (isLegacyAlreadySynced) {
+                                sessionPrefs.setNotifiedPendingRequestSignature(userId, normalizedReq.requestId, currentSig)
+                            } else if (prevSig != currentSig) {
+                                HogarNotificationHelper.notifyNewPurchaseRequest(
+                                    appContext,
+                                    normalizedReq,
+                                    isUpdate = prevSig != null
+                                )
+                                sessionPrefs.setNotifiedPendingRequestSignature(userId, normalizedReq.requestId, currentSig)
                             }
-                            sessionPrefs.markRequestFulfillmentNotified(userId, normalizedReq.requestId)
+                        }
+                        if (!normalizedReq.isDeleted && normalizedReq.isBought() && normalizedReq.requesterUserId == userId) {
+                            if (!sessionPrefs.wasRequestFulfillmentNotified(userId, normalizedReq.requestId)) {
+                                if (normalizedReq.boughtByUserId != userId) {
+                                    HogarNotificationHelper.notifyRequestFulfilled(appContext, normalizedReq)
+                                }
+                                sessionPrefs.markRequestFulfillmentNotified(userId, normalizedReq.requestId)
+                            }
                         }
                     }
                     dao.insertPurchaseRequest(normalizedReq)

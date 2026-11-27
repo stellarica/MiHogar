@@ -2,6 +2,7 @@ package cl.hogar.superapp.data.ocr_and_sync
 
 import cl.hogar.superapp.data.local.PurchaseRequestEntity
 import cl.hogar.superapp.data.local.RequestItemsCodec
+import cl.hogar.superapp.data.local.RequestScope
 import cl.hogar.superapp.data.local.RequestStatus
 import cl.hogar.superapp.data.local.RequestedShoppingItem
 import cl.hogar.superapp.data.local.formatStockQuantity
@@ -401,5 +402,36 @@ class LiderReceiptOcrTest {
         assertNull(unitRebate.promoBundlePriceClp)
         assertEquals(700, unitRebate.savingsClp)
         assertTrue(unitRebate.isOffer)
+    }
+
+    @Test
+    fun notifiesOtherHouseholdMembersOnlyForActiveEveryoneRequests() {
+        val items = listOf(
+            RequestedShoppingItem("Leche", 2),
+            RequestedShoppingItem("Pan", 1)
+        )
+        val everyoneReq = PurchaseRequestEntity(
+            requestId = 200L,
+            requesterUserId = "user_2",
+            requesterName = "Familiar",
+            requestedItemName = "2x Leche, 1x Pan",
+            quantity = 3,
+            status = RequestStatus.PENDIENTE,
+            targetScope = RequestScope.EVERYONE,
+            itemsJson = RequestItemsCodec.encode(items)
+        )
+
+        assertEquals("2x Leche, 1x Pan", everyoneReq.itemsSummaryText())
+        assertTrue(everyoneReq.shouldNotifyHouseholdMember("user_admin"))
+        assertFalse(everyoneReq.shouldNotifyHouseholdMember("user_2"))
+
+        val selfOnlyReq = everyoneReq.copy(targetScope = RequestScope.SELF)
+        assertFalse(selfOnlyReq.shouldNotifyHouseholdMember("user_admin"))
+
+        val boughtReq = everyoneReq.copy(status = RequestStatus.COMPRADA)
+        assertFalse(boughtReq.shouldNotifyHouseholdMember("user_admin"))
+
+        val deletedReq = everyoneReq.copy(isDeleted = true)
+        assertFalse(deletedReq.shouldNotifyHouseholdMember("user_admin"))
     }
 }

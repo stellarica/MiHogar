@@ -19,12 +19,12 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
   - Agrega, edita (nombre, habitación/mueble, cantidad, mínimo de alerta, precio de referencia y privacidad `Público`/`Oculto`/`Camuflado`), ajusta rápidamente (`-` / `+`) o elimina objetos de stock directamente desde la app, con filtro de búsqueda y sincronización bidireccional (Room v6 -> `HogarCoreServer`).
   - Visor 3D interactivo (`SafeClickableApartment3DCanvas`): rota con gestos y toca cualquier **cuadro amarillo** (mueble/almacenamiento) para ajustar cantidades (`-1`/`+1`), editar artículos o tocar `+ Agregar Aquí` directo en ese mueble.
   - Seeder idempotente (`MiDepartamento3DSeeder`) con 8 habitaciones/sectores y 29 ubicaciones reales.
-- **Solicitudes de Compra Multi-Usuario**: solicitudes con **múltiples productos**, editables mientras estén pendientes, alcance simple (`Para todos` o `Solo yo`), botón **`Marcar Comprado`**, caducidad automática a los **7 días** de compradas y notificación al solicitante al cumplirse.
+- **Solicitudes de Compra Multi-Usuario**: solicitudes con **múltiples productos**, editables mientras estén pendientes, alcance simple (`Para todos` o `Solo yo`), botón **`Marcar Comprado`**, caducidad automática a los **7 días** de compradas y **notificaciones tanto a todos los miembros cuando alguien crea/actualiza una solicitud compartida como al solicitante al cumplirse**.
 - **Sesión Persistente, Auth Bearer 256-bit, Notificaciones y OTA Horaria**:
   - `AppSessionPrefs` recuerda la URL del servidor, usuario autenticado (`userId`, `apiToken`) y hogar activo al cerrar la app.
   - Autenticación estricta mediante `Authorization: Bearer <tok_256bits>` y hash de PIN **PBKDF2-HMAC-SHA256** (120.000 iteraciones con salt); los tokens heredados/débiles se rotan automáticamente y la app abre el diálogo de login con PIN ante `HTTP 401`.
   - `FullBiDirectionalSyncManager` sincroniza bidireccionalmente sectores 3D, almacenamientos, inventario, precios históricos con fechas, boletas y solicitudes.
-  - `HourlyUpdateAndSyncJobService` + chequeo horario en segundo plano notifican cuando hay una nueva versión APK disponible o cuando alguien compra una solicitud tuya (`SelfHostedApkUpdater` vía `FileProvider`).
+  - `HourlyUpdateAndSyncJobService` sincroniza cada **15 minutos** en segundo plano (y cada **30 segundos** mientras la app está abierta) para notificar nuevas solicitudes de compra y compras realizadas, además de revisar cada hora nuevas versiones APK OTA (`SelfHostedApkUpdater` vía `FileProvider`).
 
 ### 2. Servidor Independiente y Admin Dashboard (`server-core/`)
 - **Backend Kotlin JVM** (`HogarCoreServer.kt`): API REST sin dependencias pesadas usando `com.sun.net.httpserver.HttpServer`, pool de 8 hilos, límite de carga de `5 MB` y persistencia atómica en `server-core/hogar_core_data.json`.
@@ -50,7 +50,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.3 / versionCode 13)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.4 / versionCode 14)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA
