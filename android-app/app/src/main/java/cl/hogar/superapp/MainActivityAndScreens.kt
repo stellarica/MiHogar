@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
@@ -131,9 +132,11 @@ import cl.hogar.superapp.data.ocr_and_sync.ReceiptDateUtils
 import cl.hogar.superapp.data.ocr_and_sync.SelfHostedApkUpdater
 import cl.hogar.superapp.data.ocr_and_sync.ServerAuthClient
 import cl.hogar.superapp.ui.auth.ServerUserSwitcherDialog
+import cl.hogar.superapp.ui.calendar.CalendarAndChoresScreen
 import cl.hogar.superapp.ui.components.FixedLiveCameraScanner
 import cl.hogar.superapp.ui.components.PdfReceiptImportAndReviewPanel
 import cl.hogar.superapp.ui.components.SafeClickableApartment3DCanvas
+import cl.hogar.superapp.widget.TodayCalendarWidgetProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -175,7 +178,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val tab = intent.getIntExtra("open_tab", -1)
-        if (tab in 0..4) {
+        if (tab in 0..5) {
             requestedTabFromIntent = tab
         }
     }
@@ -269,7 +272,7 @@ fun HogarSuperAppV2(
     val context = LocalContext.current
     val initialSession = remember { sessionPrefs.load() }
     var selectedTab by remember {
-        mutableIntStateOf(if (requestedTabFromNotification in 0..4) requestedTabFromNotification else 0)
+        mutableIntStateOf(if (requestedTabFromNotification in 0..5) requestedTabFromNotification else 0)
     }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -287,7 +290,7 @@ fun HogarSuperAppV2(
     }
 
     LaunchedEffect(requestedTabFromNotification) {
-        if (requestedTabFromNotification in 0..4) {
+        if (requestedTabFromNotification in 0..5) {
             selectedTab = requestedTabFromNotification
         }
     }
@@ -310,6 +313,10 @@ fun HogarSuperAppV2(
     val sectorsWithLocations by dao.observeSectorsForHome(activeHomeId).collectAsState(initial = emptyList())
     val inventoryItems by dao.observeInventoryForHome(activeHomeId).collectAsState(initial = emptyList())
     val purchaseRequests by dao.observeRequestsForHome(activeHomeId).collectAsState(initial = emptyList())
+    val calendarActivities by dao.observeCalendarActivitiesForHome(activeHomeId).collectAsState(initial = emptyList())
+    val calendarDaysOff by dao.observeCalendarDaysOffForHome(activeHomeId).collectAsState(initial = emptyList())
+    val calendarTasks by dao.observeCalendarTasksForHome(activeHomeId).collectAsState(initial = emptyList())
+    val householdChores by dao.observeHouseholdChoresForHome(activeHomeId).collectAsState(initial = emptyList())
 
     fun triggerReauth(msg: String? = null) {
         activeApiToken = ""
@@ -418,7 +425,8 @@ fun HogarSuperAppV2(
                                 1 -> "Lista, Precios y OCR"
                                 2 -> "Hogar 3D y Stock"
                                 3 -> "Solicitudes y Miembros"
-                                else -> "Sincronización Cloud"
+                                4 -> "Sincronización Cloud"
+                                else -> "Calendario y Quehaceres"
                             },
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -462,13 +470,19 @@ fun HogarSuperAppV2(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Group, contentDescription = null) },
-                    label = { Text("Solicitudes") }
+                    label = { Text("Pedidos") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 4,
                     onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.CloudSync, contentDescription = null) },
                     label = { Text("Servidor") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 5,
+                    onClick = { selectedTab = 5 },
+                    icon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+                    label = { Text("Agenda") }
                 )
             }
         }
@@ -558,6 +572,7 @@ fun HogarSuperAppV2(
                     onSelectHome = { homeId ->
                         activeHomeId = homeId
                         sessionPrefs.saveSelectedHome(homeId)
+                        TodayCalendarWidgetProvider.refreshAllWidgets(context)
                         scope.launch(Dispatchers.IO) {
                             val syncRes = syncManager.syncFullHome(manualServerUrl, homeId, activeUserId, activeApiToken)
                             if (syncRes.exceptionOrNull() is AuthRequiredException) {
@@ -567,6 +582,25 @@ fun HogarSuperAppV2(
                             }
                         }
                     },
+                    onAuthRequired = { triggerReauth() },
+                    onShowMessage = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                )
+                5 -> CalendarAndChoresScreen(
+                    activeUserId = activeUserId,
+                    activeDisplayName = activeDisplayName,
+                    activeHomeId = activeHomeId,
+                    manualServerUrl = manualServerUrl,
+                    activeApiToken = activeApiToken,
+                    users = users,
+                    activities = calendarActivities,
+                    daysOff = calendarDaysOff,
+                    tasks = calendarTasks,
+                    chores = householdChores,
+                    dao = dao,
+                    syncManager = syncManager,
+                    sessionPrefs = sessionPrefs,
                     onAuthRequired = { triggerReauth() },
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }

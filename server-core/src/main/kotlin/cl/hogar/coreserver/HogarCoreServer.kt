@@ -175,6 +175,94 @@ data class PurchaseRequestDto(
 )
 
 @Serializable
+data class CalendarActivityDto(
+    val activityId: Long,
+    val homeId: String,
+    val ownerUserId: String,
+    val ownerName: String = "",
+    val title: String,
+    val activityType: String = "EVENT", // CLASS, WORK, EVENT
+    val visibilityScope: String = "EVERYONE", // EVERYONE | SELF
+    val colorHex: Long = 0xFF38BDF8,
+    val location: String = "",
+    val notes: String = "",
+    val isRecurringWeekly: Boolean = false,
+    val startDateIso: String,
+    val endDateIso: String = "",
+    val isAllDay: Boolean = false,
+    val startTimeText: String = "",
+    val endTimeText: String = "",
+    val blocksJson: String = "[]",
+    val lunchBreaksJson: String = "[]",
+    val googleCalendarId: String? = null,
+    val googleEventId: String? = null,
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class CalendarDayOffDto(
+    val dayOffId: Long,
+    val homeId: String,
+    val ownerUserId: String,
+    val ownerName: String = "",
+    val title: String,
+    val startDateIso: String,
+    val endDateIso: String,
+    val isFullDay: Boolean = true,
+    val startTimeText: String = "",
+    val endTimeText: String = "",
+    val targetActivityType: String = "ALL", // ALL, WORK, CLASS, EVENT, SPECIFIC
+    val targetActivityId: Long? = null,
+    val colorHex: Long = 0xFFF59E0B,
+    val visibilityScope: String = "EVERYONE",
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class CalendarTaskDto(
+    val taskId: Long,
+    val homeId: String,
+    val ownerUserId: String,
+    val ownerName: String = "",
+    val title: String,
+    val notes: String = "",
+    val dueDateIso: String,
+    val dueTimeText: String = "",
+    val priority: String = "NORMAL",
+    val visibilityScope: String = "EVERYONE",
+    val isCompleted: Boolean = false,
+    val completedAtMillis: Long? = null,
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class HouseholdChoreDto(
+    val choreId: Long,
+    val homeId: String,
+    val title: String,
+    val notes: String = "",
+    val scheduleMode: String = "EVERY_N_DAYS", // EVERY_N_DAYS, WEEKLY_DAYS, ONCE
+    val repeatEveryDays: Int = 3,
+    val daysOfWeekCsv: String = "",
+    val scheduledTimeText: String = "",
+    val nextDueDateIso: String,
+    val assignedUserId: String? = null,
+    val assignedUserName: String? = null,
+    val visibilityScope: String = "EVERYONE",
+    val createdByUserId: String = "",
+    val lastDoneByUserId: String? = null,
+    val lastDoneByName: String? = null,
+    val lastDoneAtMillis: Long? = null,
+    val lastDoneDateText: String? = null,
+    val completionHistoryJson: String = "[]",
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Serializable
 data class HomeRecord(
     val homeId: String,
     val name: String,
@@ -184,7 +272,11 @@ data class HomeRecord(
     val inventoryObjects: MutableList<InventoryObjectDto> = mutableListOf(),
     val priceRecords: MutableList<PriceRecordDto> = mutableListOf(),
     val pastReceipts: MutableList<PastReceiptDto> = mutableListOf(),
-    val purchaseRequests: MutableList<PurchaseRequestDto> = mutableListOf()
+    val purchaseRequests: MutableList<PurchaseRequestDto> = mutableListOf(),
+    val calendarActivities: MutableList<CalendarActivityDto> = mutableListOf(),
+    val calendarDaysOff: MutableList<CalendarDayOffDto> = mutableListOf(),
+    val calendarTasks: MutableList<CalendarTaskDto> = mutableListOf(),
+    val householdChores: MutableList<HouseholdChoreDto> = mutableListOf()
 )
 
 @Serializable
@@ -241,7 +333,11 @@ data class HomeSyncRequest(
     val inventoryObjects: List<InventoryObjectDto> = emptyList(),
     val priceRecords: List<PriceRecordDto> = emptyList(),
     val pastReceipts: List<PastReceiptDto> = emptyList(),
-    val purchaseRequests: List<PurchaseRequestDto> = emptyList()
+    val purchaseRequests: List<PurchaseRequestDto> = emptyList(),
+    val calendarActivities: List<CalendarActivityDto> = emptyList(),
+    val calendarDaysOff: List<CalendarDayOffDto> = emptyList(),
+    val calendarTasks: List<CalendarTaskDto> = emptyList(),
+    val householdChores: List<HouseholdChoreDto> = emptyList()
 )
 
 @Serializable
@@ -254,7 +350,11 @@ data class HomeSyncResponse(
     val inventoryObjects: List<InventoryObjectDto>,
     val priceRecords: List<PriceRecordDto>,
     val pastReceipts: List<PastReceiptDto>,
-    val purchaseRequests: List<PurchaseRequestDto>
+    val purchaseRequests: List<PurchaseRequestDto>,
+    val calendarActivities: List<CalendarActivityDto> = emptyList(),
+    val calendarDaysOff: List<CalendarDayOffDto> = emptyList(),
+    val calendarTasks: List<CalendarTaskDto> = emptyList(),
+    val householdChores: List<HouseholdChoreDto> = emptyList()
 )
 
 @Serializable
@@ -1028,6 +1128,23 @@ object CoreRepository {
                 req
             }
         }
+        val filteredActivities = home.calendarActivities.mapNotNull { act ->
+            if (act.isDeleted) return@mapNotNull null
+            if (act.visibilityScope == "SELF" && act.ownerUserId != viewerUserId) null else act
+        }
+        val filteredDaysOff = home.calendarDaysOff.mapNotNull { off ->
+            if (off.isDeleted) return@mapNotNull null
+            if (off.visibilityScope == "SELF" && off.ownerUserId != viewerUserId) null else off
+        }
+        val filteredTasks = home.calendarTasks.mapNotNull { t ->
+            if (t.isDeleted) return@mapNotNull null
+            if (t.visibilityScope == "SELF" && t.ownerUserId != viewerUserId) null else t
+        }
+        val filteredChores = home.householdChores.mapNotNull { ch ->
+            if (ch.isDeleted) return@mapNotNull null
+            val isPersonal = ch.visibilityScope == "SELF"
+            if (isPersonal && ch.createdByUserId != viewerUserId && ch.assignedUserId != viewerUserId) null else ch
+        }
         return HomeSyncResponse(
             homeId = home.homeId,
             homeName = home.name,
@@ -1037,7 +1154,11 @@ object CoreRepository {
             inventoryObjects = filteredInventory,
             priceRecords = home.priceRecords.toList(),
             pastReceipts = filteredReceipts,
-            purchaseRequests = filteredRequests
+            purchaseRequests = filteredRequests,
+            calendarActivities = filteredActivities,
+            calendarDaysOff = filteredDaysOff,
+            calendarTasks = filteredTasks,
+            householdChores = filteredChores
         )
     }
 
@@ -1104,6 +1225,72 @@ object CoreRepository {
             val expiredBought = normalizedStatus == "COMPRADA" && ((req.boughtAtMillis ?: req.updatedAtMillis) < weekAgoCutoff)
             val expiredDelete = req.isDeleted && (req.updatedAtMillis < weekAgoCutoff)
             expiredBought || expiredDelete
+        }
+        req.calendarActivities.forEach { inc ->
+            val idx = home.calendarActivities.indexOfFirst { it.activityId == inc.activityId }
+            if (inc.isDeleted) {
+                if (idx != -1 && inc.updatedAtMillis >= home.calendarActivities[idx].updatedAtMillis) {
+                    val existing = home.calendarActivities[idx]
+                    if (actorUserId.isBlank() || existing.ownerUserId == actorUserId || existing.visibilityScope != "SELF") {
+                        home.calendarActivities.removeAt(idx)
+                    }
+                }
+            } else if (idx == -1) {
+                home.calendarActivities.add(inc)
+            } else if (inc.updatedAtMillis >= home.calendarActivities[idx].updatedAtMillis) {
+                val existing = home.calendarActivities[idx]
+                if (actorUserId.isBlank() || existing.ownerUserId == actorUserId || existing.visibilityScope != "SELF") {
+                    home.calendarActivities[idx] = inc
+                }
+            }
+        }
+        req.calendarDaysOff.forEach { inc ->
+            val idx = home.calendarDaysOff.indexOfFirst { it.dayOffId == inc.dayOffId }
+            if (inc.isDeleted) {
+                if (idx != -1 && inc.updatedAtMillis >= home.calendarDaysOff[idx].updatedAtMillis) {
+                    val existing = home.calendarDaysOff[idx]
+                    if (actorUserId.isBlank() || existing.ownerUserId == actorUserId || existing.visibilityScope != "SELF") {
+                        home.calendarDaysOff.removeAt(idx)
+                    }
+                }
+            } else if (idx == -1) {
+                home.calendarDaysOff.add(inc)
+            } else if (inc.updatedAtMillis >= home.calendarDaysOff[idx].updatedAtMillis) {
+                val existing = home.calendarDaysOff[idx]
+                if (actorUserId.isBlank() || existing.ownerUserId == actorUserId || existing.visibilityScope != "SELF") {
+                    home.calendarDaysOff[idx] = inc
+                }
+            }
+        }
+        req.calendarTasks.forEach { inc ->
+            val idx = home.calendarTasks.indexOfFirst { it.taskId == inc.taskId }
+            if (inc.isDeleted) {
+                if (idx != -1 && inc.updatedAtMillis >= home.calendarTasks[idx].updatedAtMillis) {
+                    val existing = home.calendarTasks[idx]
+                    if (actorUserId.isBlank() || existing.ownerUserId == actorUserId || existing.visibilityScope != "SELF") {
+                        home.calendarTasks.removeAt(idx)
+                    }
+                }
+            } else if (idx == -1) {
+                home.calendarTasks.add(inc)
+            } else if (inc.updatedAtMillis >= home.calendarTasks[idx].updatedAtMillis) {
+                val existing = home.calendarTasks[idx]
+                if (actorUserId.isBlank() || existing.ownerUserId == actorUserId || existing.visibilityScope != "SELF") {
+                    home.calendarTasks[idx] = inc
+                }
+            }
+        }
+        req.householdChores.forEach { inc ->
+            val idx = home.householdChores.indexOfFirst { it.choreId == inc.choreId }
+            if (inc.isDeleted) {
+                if (idx != -1 && inc.updatedAtMillis >= home.householdChores[idx].updatedAtMillis) {
+                    home.householdChores.removeAt(idx)
+                }
+            } else if (idx == -1) {
+                home.householdChores.add(inc)
+            } else if (inc.updatedAtMillis >= home.householdChores[idx].updatedAtMillis) {
+                home.householdChores[idx] = inc
+            }
         }
         persist()
     }

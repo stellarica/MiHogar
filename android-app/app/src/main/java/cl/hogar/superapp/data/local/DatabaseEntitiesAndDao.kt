@@ -462,6 +462,114 @@ data class ShoppingCartItemEntity(
     val addedAtMillis: Long = System.currentTimeMillis()
 )
 
+@Serializable
+@Entity(
+    tableName = "calendar_activities",
+    indices = [Index("homeId")]
+)
+data class CalendarActivityEntity(
+    @PrimaryKey val activityId: Long = System.currentTimeMillis(),
+    val homeId: String = "depto_principal",
+    val ownerUserId: String,
+    val ownerName: String = "",
+    val title: String,
+    val activityType: String = "EVENT",
+    val visibilityScope: String = RequestScope.EVERYONE,
+    val colorHex: Long = 0xFF38BDF8,
+    val location: String = "",
+    val notes: String = "",
+    val isRecurringWeekly: Boolean = false,
+    val startDateIso: String,
+    val endDateIso: String = "",
+    val isAllDay: Boolean = false,
+    val startTimeText: String = "",
+    val endTimeText: String = "",
+    val blocksJson: String = "[]",
+    val lunchBreaksJson: String = "[]",
+    val googleCalendarId: String? = null,
+    val googleEventId: String? = null,
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+@Serializable
+@Entity(
+    tableName = "calendar_days_off",
+    indices = [Index("homeId")]
+)
+data class CalendarDayOffEntity(
+    @PrimaryKey val dayOffId: Long = System.currentTimeMillis(),
+    val homeId: String = "depto_principal",
+    val ownerUserId: String,
+    val ownerName: String = "",
+    val title: String,
+    val startDateIso: String,
+    val endDateIso: String,
+    val isFullDay: Boolean = true,
+    val startTimeText: String = "",
+    val endTimeText: String = "",
+    val targetActivityType: String = "ALL",
+    val targetActivityId: Long? = null,
+    val colorHex: Long = 0xFFF59E0B,
+    val visibilityScope: String = RequestScope.EVERYONE,
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+@Serializable
+@Entity(
+    tableName = "calendar_tasks",
+    indices = [Index("homeId")]
+)
+data class CalendarTaskEntity(
+    @PrimaryKey val taskId: Long = System.currentTimeMillis(),
+    val homeId: String = "depto_principal",
+    val ownerUserId: String,
+    val ownerName: String = "",
+    val title: String,
+    val notes: String = "",
+    val dueDateIso: String,
+    val dueTimeText: String = "",
+    val priority: String = "NORMAL",
+    val visibilityScope: String = RequestScope.EVERYONE,
+    val isCompleted: Boolean = false,
+    val completedAtMillis: Long? = null,
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
+@Serializable
+@Entity(
+    tableName = "household_chores",
+    indices = [Index("homeId")]
+)
+data class HouseholdChoreEntity(
+    @PrimaryKey val choreId: Long = System.currentTimeMillis(),
+    val homeId: String = "depto_principal",
+    val title: String,
+    val notes: String = "",
+    val scheduleMode: String = "EVERY_N_DAYS",
+    val repeatEveryDays: Int = 3,
+    val daysOfWeekCsv: String = "",
+    val scheduledTimeText: String = "",
+    val nextDueDateIso: String,
+    val assignedUserId: String? = null,
+    val assignedUserName: String? = null,
+    val visibilityScope: String = RequestScope.EVERYONE,
+    val createdByUserId: String = "",
+    val lastDoneByUserId: String? = null,
+    val lastDoneByName: String? = null,
+    val lastDoneAtMillis: Long? = null,
+    val lastDoneDateText: String? = null,
+    val completionHistoryJson: String = "[]",
+    val isDeleted: Boolean = false,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncStatus: String = SyncState.PENDING_UPLOAD
+)
+
 // =========================================================================
 // 7. DAO MULTI-HOGAR OFFLINE-FIRST
 // =========================================================================
@@ -767,6 +875,103 @@ interface HogarDao {
 
     @Query("UPDATE purchase_requests SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
     suspend fun markRequestsSynced(homeId: String)
+
+    // --- Calendario, Horarios, Días Libres, Tareas y Quehaceres del Hogar ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCalendarActivity(item: CalendarActivityEntity): Long
+
+    @Query("SELECT * FROM calendar_activities WHERE homeId = :homeId AND isDeleted = 0 ORDER BY updatedAtMillis DESC")
+    fun observeCalendarActivitiesForHome(homeId: String): Flow<List<CalendarActivityEntity>>
+
+    @Query("SELECT * FROM calendar_activities WHERE homeId = :homeId AND isDeleted = 0")
+    suspend fun getCalendarActivitiesForHomeOnce(homeId: String): List<CalendarActivityEntity>
+
+    @Query("SELECT * FROM calendar_activities WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingCalendarActivities(homeId: String): List<CalendarActivityEntity>
+
+    @Query("UPDATE calendar_activities SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markCalendarActivitiesSynced(homeId: String)
+
+    @Query("DELETE FROM calendar_activities WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityScope != 'SELF') AND activityId NOT IN (:keepIds)")
+    suspend fun deleteSyncedVisibleCalendarActivitiesNotIn(homeId: String, viewerUserId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM calendar_activities WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityScope != 'SELF')")
+    suspend fun deleteAllSyncedVisibleCalendarActivities(homeId: String, viewerUserId: String)
+
+    @Query("DELETE FROM calendar_activities WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND isDeleted = 1")
+    suspend fun pruneSyncedDeletedCalendarActivities(homeId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCalendarDayOff(item: CalendarDayOffEntity): Long
+
+    @Query("SELECT * FROM calendar_days_off WHERE homeId = :homeId AND isDeleted = 0 ORDER BY startDateIso ASC")
+    fun observeCalendarDaysOffForHome(homeId: String): Flow<List<CalendarDayOffEntity>>
+
+    @Query("SELECT * FROM calendar_days_off WHERE homeId = :homeId AND isDeleted = 0")
+    suspend fun getCalendarDaysOffForHomeOnce(homeId: String): List<CalendarDayOffEntity>
+
+    @Query("SELECT * FROM calendar_days_off WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingCalendarDaysOff(homeId: String): List<CalendarDayOffEntity>
+
+    @Query("UPDATE calendar_days_off SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markCalendarDaysOffSynced(homeId: String)
+
+    @Query("DELETE FROM calendar_days_off WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityScope != 'SELF') AND dayOffId NOT IN (:keepIds)")
+    suspend fun deleteSyncedVisibleCalendarDaysOffNotIn(homeId: String, viewerUserId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM calendar_days_off WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityScope != 'SELF')")
+    suspend fun deleteAllSyncedVisibleCalendarDaysOff(homeId: String, viewerUserId: String)
+
+    @Query("DELETE FROM calendar_days_off WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND isDeleted = 1")
+    suspend fun pruneSyncedDeletedCalendarDaysOff(homeId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCalendarTask(item: CalendarTaskEntity): Long
+
+    @Query("SELECT * FROM calendar_tasks WHERE homeId = :homeId AND isDeleted = 0 ORDER BY isCompleted ASC, dueDateIso ASC")
+    fun observeCalendarTasksForHome(homeId: String): Flow<List<CalendarTaskEntity>>
+
+    @Query("SELECT * FROM calendar_tasks WHERE homeId = :homeId AND isDeleted = 0")
+    suspend fun getCalendarTasksForHomeOnce(homeId: String): List<CalendarTaskEntity>
+
+    @Query("SELECT * FROM calendar_tasks WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingCalendarTasks(homeId: String): List<CalendarTaskEntity>
+
+    @Query("UPDATE calendar_tasks SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markCalendarTasksSynced(homeId: String)
+
+    @Query("DELETE FROM calendar_tasks WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityScope != 'SELF') AND taskId NOT IN (:keepIds)")
+    suspend fun deleteSyncedVisibleCalendarTasksNotIn(homeId: String, viewerUserId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM calendar_tasks WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityScope != 'SELF')")
+    suspend fun deleteAllSyncedVisibleCalendarTasks(homeId: String, viewerUserId: String)
+
+    @Query("DELETE FROM calendar_tasks WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND isDeleted = 1")
+    suspend fun pruneSyncedDeletedCalendarTasks(homeId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHouseholdChore(item: HouseholdChoreEntity): Long
+
+    @Query("SELECT * FROM household_chores WHERE homeId = :homeId AND isDeleted = 0 ORDER BY nextDueDateIso ASC, scheduledTimeText ASC")
+    fun observeHouseholdChoresForHome(homeId: String): Flow<List<HouseholdChoreEntity>>
+
+    @Query("SELECT * FROM household_chores WHERE homeId = :homeId AND isDeleted = 0")
+    suspend fun getHouseholdChoresForHomeOnce(homeId: String): List<HouseholdChoreEntity>
+
+    @Query("SELECT * FROM household_chores WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
+    suspend fun getPendingHouseholdChores(homeId: String): List<HouseholdChoreEntity>
+
+    @Query("UPDATE household_chores SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
+    suspend fun markHouseholdChoresSynced(homeId: String)
+
+    @Query("DELETE FROM household_chores WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (createdByUserId = :viewerUserId OR assignedUserId = :viewerUserId OR visibilityScope != 'SELF') AND choreId NOT IN (:keepIds)")
+    suspend fun deleteSyncedVisibleHouseholdChoresNotIn(homeId: String, viewerUserId: String, keepIds: List<Long>)
+
+    @Query("DELETE FROM household_chores WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (createdByUserId = :viewerUserId OR assignedUserId = :viewerUserId OR visibilityScope != 'SELF')")
+    suspend fun deleteAllSyncedVisibleHouseholdChores(homeId: String, viewerUserId: String)
+
+    @Query("DELETE FROM household_chores WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND isDeleted = 1")
+    suspend fun pruneSyncedDeletedHouseholdChores(homeId: String)
 }
 
 @Database(
@@ -782,9 +987,13 @@ interface HogarDao {
         ReceiptItemEntity::class,
         InventoryItemEntity::class,
         PurchaseRequestEntity::class,
-        ShoppingCartItemEntity::class
+        ShoppingCartItemEntity::class,
+        CalendarActivityEntity::class,
+        CalendarDayOffEntity::class,
+        CalendarTaskEntity::class,
+        HouseholdChoreEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -853,6 +1062,118 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS calendar_activities (
+                        activityId INTEGER NOT NULL PRIMARY KEY,
+                        homeId TEXT NOT NULL,
+                        ownerUserId TEXT NOT NULL,
+                        ownerName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        activityType TEXT NOT NULL,
+                        visibilityScope TEXT NOT NULL,
+                        colorHex INTEGER NOT NULL,
+                        location TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        isRecurringWeekly INTEGER NOT NULL,
+                        startDateIso TEXT NOT NULL,
+                        endDateIso TEXT NOT NULL,
+                        isAllDay INTEGER NOT NULL,
+                        startTimeText TEXT NOT NULL,
+                        endTimeText TEXT NOT NULL,
+                        blocksJson TEXT NOT NULL,
+                        lunchBreaksJson TEXT NOT NULL,
+                        googleCalendarId TEXT,
+                        googleEventId TEXT,
+                        isDeleted INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        syncStatus TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_calendar_activities_homeId ON calendar_activities (homeId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS calendar_days_off (
+                        dayOffId INTEGER NOT NULL PRIMARY KEY,
+                        homeId TEXT NOT NULL,
+                        ownerUserId TEXT NOT NULL,
+                        ownerName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        startDateIso TEXT NOT NULL,
+                        endDateIso TEXT NOT NULL,
+                        isFullDay INTEGER NOT NULL,
+                        startTimeText TEXT NOT NULL,
+                        endTimeText TEXT NOT NULL,
+                        targetActivityType TEXT NOT NULL,
+                        targetActivityId INTEGER,
+                        colorHex INTEGER NOT NULL,
+                        visibilityScope TEXT NOT NULL,
+                        isDeleted INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        syncStatus TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_calendar_days_off_homeId ON calendar_days_off (homeId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS calendar_tasks (
+                        taskId INTEGER NOT NULL PRIMARY KEY,
+                        homeId TEXT NOT NULL,
+                        ownerUserId TEXT NOT NULL,
+                        ownerName TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        dueDateIso TEXT NOT NULL,
+                        dueTimeText TEXT NOT NULL,
+                        priority TEXT NOT NULL,
+                        visibilityScope TEXT NOT NULL,
+                        isCompleted INTEGER NOT NULL,
+                        completedAtMillis INTEGER,
+                        isDeleted INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        syncStatus TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_calendar_tasks_homeId ON calendar_tasks (homeId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS household_chores (
+                        choreId INTEGER NOT NULL PRIMARY KEY,
+                        homeId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        notes TEXT NOT NULL,
+                        scheduleMode TEXT NOT NULL,
+                        repeatEveryDays INTEGER NOT NULL,
+                        daysOfWeekCsv TEXT NOT NULL,
+                        scheduledTimeText TEXT NOT NULL,
+                        nextDueDateIso TEXT NOT NULL,
+                        assignedUserId TEXT,
+                        assignedUserName TEXT,
+                        visibilityScope TEXT NOT NULL,
+                        createdByUserId TEXT NOT NULL,
+                        lastDoneByUserId TEXT,
+                        lastDoneByName TEXT,
+                        lastDoneAtMillis INTEGER,
+                        lastDoneDateText TEXT,
+                        completionHistoryJson TEXT NOT NULL,
+                        isDeleted INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        syncStatus TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_household_chores_homeId ON household_chores (homeId)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -860,7 +1181,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "hogar_superapp_v3.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

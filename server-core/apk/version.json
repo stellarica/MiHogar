@@ -1,6 +1,6 @@
 {
-  "versionCode": 14,
-  "versionName": "4.3.4",
-  "changelog": "Notificaciones a todo el hogar al crear/editar solicitudes de compra",
-  "apkPath": "/api/v1/app/latest.apk?v=4.3.4-14"
+  "versionCode": 15,
+  "versionName": "4.4.0",
+  "changelog": "Agenda, horarios PDF, almuerzos, dias libres, quehaceres, Google Cal y widget",
+  "apkPath": "/api/v1/app/latest.apk?v=4.4.0-15"
 }

@@ -13,7 +13,11 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import cl.hogar.superapp.data.local.CalendarActivityEntity
+import cl.hogar.superapp.data.local.CalendarDayOffEntity
+import cl.hogar.superapp.data.local.CalendarTaskEntity
 import cl.hogar.superapp.data.local.HogarDao
+import cl.hogar.superapp.data.local.HouseholdChoreEntity
 import cl.hogar.superapp.data.local.InventoryItemEntity
 import cl.hogar.superapp.data.local.PastPurchaseReceiptEntity
 import cl.hogar.superapp.data.local.PriceRecordEntity
@@ -23,6 +27,7 @@ import cl.hogar.superapp.data.local.ReceiptItemEntity
 import cl.hogar.superapp.data.local.SectorEntity
 import cl.hogar.superapp.data.local.StorageLocationEntity
 import cl.hogar.superapp.data.local.SyncState
+import cl.hogar.superapp.widget.TodayCalendarWidgetProvider
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
@@ -137,6 +142,19 @@ class AppSessionPrefs(context: Context) {
 
     fun setLastOtaCheckMillis(millis: Long) {
         prefs.edit().putLong("last_ota_check_millis", millis).apply()
+    }
+
+    fun getSelectedGoogleCalendarId(): Long =
+        prefs.getLong("google_cal_id", -1L)
+
+    fun getSelectedGoogleCalendarName(): String =
+        prefs.getString("google_cal_name", "") ?: ""
+
+    fun saveSelectedGoogleCalendar(calendarId: Long, calendarName: String) {
+        prefs.edit()
+            .putLong("google_cal_id", calendarId)
+            .putString("google_cal_name", calendarName)
+            .apply()
     }
 }
 
@@ -346,7 +364,11 @@ data class RemoteSyncRequest(
     val inventoryObjects: List<RemoteInventoryDto> = emptyList(),
     val priceRecords: List<RemotePriceRecordDto> = emptyList(),
     val pastReceipts: List<RemotePastReceiptDto> = emptyList(),
-    val purchaseRequests: List<PurchaseRequestEntity> = emptyList()
+    val purchaseRequests: List<PurchaseRequestEntity> = emptyList(),
+    val calendarActivities: List<CalendarActivityEntity> = emptyList(),
+    val calendarDaysOff: List<CalendarDayOffEntity> = emptyList(),
+    val calendarTasks: List<CalendarTaskEntity> = emptyList(),
+    val householdChores: List<HouseholdChoreEntity> = emptyList()
 )
 
 @Serializable
@@ -359,7 +381,11 @@ data class RemoteSyncResponse(
     val inventoryObjects: List<RemoteInventoryDto> = emptyList(),
     val priceRecords: List<RemotePriceRecordDto> = emptyList(),
     val pastReceipts: List<RemotePastReceiptDto> = emptyList(),
-    val purchaseRequests: List<PurchaseRequestEntity> = emptyList()
+    val purchaseRequests: List<PurchaseRequestEntity> = emptyList(),
+    val calendarActivities: List<CalendarActivityEntity> = emptyList(),
+    val calendarDaysOff: List<CalendarDayOffEntity> = emptyList(),
+    val calendarTasks: List<CalendarTaskEntity> = emptyList(),
+    val householdChores: List<HouseholdChoreEntity> = emptyList()
 )
 
 class FullBiDirectionalSyncManager(
@@ -494,6 +520,11 @@ class FullBiDirectionalSyncManager(
                 )
             }
 
+            val pendingCalendarActivities = dao.getPendingCalendarActivities(homeId)
+            val pendingCalendarDaysOff = dao.getPendingCalendarDaysOff(homeId)
+            val pendingCalendarTasks = dao.getPendingCalendarTasks(homeId)
+            val pendingHouseholdChores = dao.getPendingHouseholdChores(homeId)
+
             val payloadJson = json.encodeToString(
                 RemoteSyncRequest(
                     clientTimestampMillis = System.currentTimeMillis(),
@@ -502,7 +533,11 @@ class FullBiDirectionalSyncManager(
                     inventoryObjects = pendingInventory,
                     priceRecords = pendingPrices,
                     pastReceipts = pendingReceipts,
-                    purchaseRequests = pendingRequests
+                    purchaseRequests = pendingRequests,
+                    calendarActivities = pendingCalendarActivities,
+                    calendarDaysOff = pendingCalendarDaysOff,
+                    calendarTasks = pendingCalendarTasks,
+                    householdChores = pendingHouseholdChores
                 )
             )
 
@@ -535,6 +570,10 @@ class FullBiDirectionalSyncManager(
                 dao.markPricesSynced(homeId)
                 dao.markReceiptsSynced(homeId)
                 dao.markRequestsSynced(homeId)
+                dao.markCalendarActivitiesSynced(homeId)
+                dao.markCalendarDaysOffSynced(homeId)
+                dao.markCalendarTasksSynced(homeId)
+                dao.markHouseholdChoresSynced(homeId)
 
                 // 1) Aplicar sectores 3D del servidor en Room
                 remote.sectors3D.forEach { s ->
@@ -834,8 +873,63 @@ class FullBiDirectionalSyncManager(
                 val weekAgoCutoff = System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
                 dao.pruneExpiredRequests(homeId, weekAgoCutoff)
 
+                // 6) Aplicar calendario: actividades, días libres, tareas y quehaceres
+                val keptCalActIds = mutableListOf<Long>()
+                remote.calendarActivities.forEach { act ->
+                    if (act.isDeleted) return@forEach
+                    keptCalActIds.add(act.activityId)
+                    dao.upsertCalendarActivity(act.copy(homeId = homeId, syncStatus = SyncState.SYNCED))
+                }
+                if (keptCalActIds.isEmpty()) {
+                    dao.deleteAllSyncedVisibleCalendarActivities(homeId, userId)
+                } else {
+                    dao.deleteSyncedVisibleCalendarActivitiesNotIn(homeId, userId, keptCalActIds.distinct())
+                }
+                dao.pruneSyncedDeletedCalendarActivities(homeId)
+
+                val keptOffIds = mutableListOf<Long>()
+                remote.calendarDaysOff.forEach { off ->
+                    if (off.isDeleted) return@forEach
+                    keptOffIds.add(off.dayOffId)
+                    dao.upsertCalendarDayOff(off.copy(homeId = homeId, syncStatus = SyncState.SYNCED))
+                }
+                if (keptOffIds.isEmpty()) {
+                    dao.deleteAllSyncedVisibleCalendarDaysOff(homeId, userId)
+                } else {
+                    dao.deleteSyncedVisibleCalendarDaysOffNotIn(homeId, userId, keptOffIds.distinct())
+                }
+                dao.pruneSyncedDeletedCalendarDaysOff(homeId)
+
+                val keptTaskIds = mutableListOf<Long>()
+                remote.calendarTasks.forEach { t ->
+                    if (t.isDeleted) return@forEach
+                    keptTaskIds.add(t.taskId)
+                    dao.upsertCalendarTask(t.copy(homeId = homeId, syncStatus = SyncState.SYNCED))
+                }
+                if (keptTaskIds.isEmpty()) {
+                    dao.deleteAllSyncedVisibleCalendarTasks(homeId, userId)
+                } else {
+                    dao.deleteSyncedVisibleCalendarTasksNotIn(homeId, userId, keptTaskIds.distinct())
+                }
+                dao.pruneSyncedDeletedCalendarTasks(homeId)
+
+                val keptChoreIds = mutableListOf<Long>()
+                remote.householdChores.forEach { ch ->
+                    if (ch.isDeleted) return@forEach
+                    keptChoreIds.add(ch.choreId)
+                    dao.upsertHouseholdChore(ch.copy(homeId = homeId, syncStatus = SyncState.SYNCED))
+                }
+                if (keptChoreIds.isEmpty()) {
+                    dao.deleteAllSyncedVisibleHouseholdChores(homeId, userId)
+                } else {
+                    dao.deleteSyncedVisibleHouseholdChoresNotIn(homeId, userId, keptChoreIds.distinct())
+                }
+                dao.pruneSyncedDeletedHouseholdChores(homeId)
+
+                TodayCalendarWidgetProvider.refreshAllWidgets(appContext)
+
                 Result.success(
-                    "Sincronizado: ${remote.sectors3D.size} sectores, ${remote.inventoryObjects.size} objetos en stock, ${remote.pastReceipts.size} boletas y ${remote.purchaseRequests.size} solicitudes."
+                    "Sincronizado: ${remote.sectors3D.size} sectores, ${remote.inventoryObjects.size} stock, ${remote.calendarActivities.size} agenda, ${remote.householdChores.size} quehaceres."
                 )
             }
         } catch (e: AuthRequiredException) {

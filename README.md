@@ -19,6 +19,13 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
   - Agrega, edita (nombre, habitación/mueble, cantidad, mínimo de alerta, precio de referencia y privacidad `Público`/`Oculto`/`Camuflado`), ajusta rápidamente (`-` / `+`) o elimina objetos de stock directamente desde la app, con filtro de búsqueda y sincronización bidireccional (Room v6 -> `HogarCoreServer`).
   - Visor 3D interactivo (`SafeClickableApartment3DCanvas`): rota con gestos y toca cualquier **cuadro amarillo** (mueble/almacenamiento) para ajustar cantidades (`-1`/`+1`), editar artículos o tocar `+ Agregar Aquí` directo en ese mueble.
   - Seeder idempotente (`MiDepartamento3DSeeder`) con 8 habitaciones/sectores y 29 ubicaciones reales.
+- **Calendario, Horarios, Días Libres, Quehaceres y Widget (`Agenda`)**:
+  - Vistas **Día**, **Semana**, **Mes**, **Quehaceres** y **Tareas** inspiradas en Business Calendar 2 / Google Calendar, con filtro por persona y privacidad configurable por actividad (`Para todos` / `Solo yo`).
+  - Soporta tipos **Evento**, **Clase** y **Trabajo**, bloques semanales con sala/ubicación por bloque (ej. horario universitario) y **horarios de colación/almuerzo diferentes por día**.
+  - **Importador de Horarios PDF** (`SchedulePdfOcrImporter` + `UniversitySchedulePdfParser`) calibrado para horarios USACH: extrae asignaturas, horas y la sala específica de cada bloque/día.
+  - **Pedir Días Libres / Rangos / Franjas Horarias** (por día completo, rango de fechas o parcial desde cierta hora como `12:00` hasta fin de jornada): cambia el color del día y suspende o recorta automáticamente las actividades afectadas.
+  - **Quehaceres del Hogar y Tareas**: quehaceres con o sin hora fija, asignación opcional exclusiva por persona, registro de quién lo completó y a qué hora (o **"Ahora"**), y recalculo dinámico si se realiza antes de tiempo (ej. previsto el martes cada 3 días y hecho el lunes -> próximo el jueves).
+  - **Sincronización Google Calendar** bidireccional (`CalendarContract`, reflejando Días Libres) y **Widget de Pantalla de Inicio** (`TodayCalendarWidgetProvider`) con las actividades y quehaceres de hoy.
 - **Solicitudes de Compra Multi-Usuario**: solicitudes con **múltiples productos**, editables mientras estén pendientes, alcance simple (`Para todos` o `Solo yo`), botón **`Marcar Comprado`**, caducidad automática a los **7 días** de compradas y **notificaciones tanto a todos los miembros cuando alguien crea/actualiza una solicitud compartida como al solicitante al cumplirse**.
 - **Sesión Persistente, Auth Bearer 256-bit, Notificaciones y OTA Horaria**:
   - `AppSessionPrefs` recuerda la URL del servidor, usuario autenticado (`userId`, `apiToken`) y hogar activo al cerrar la app.
@@ -50,7 +57,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.4 / versionCode 14)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.4.0 / versionCode 15)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA
