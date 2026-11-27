@@ -64,6 +64,7 @@ import cl.hogar.superapp.data.local.InventoryDetailView
 import cl.hogar.superapp.data.local.SectorWithLocations
 import cl.hogar.superapp.data.local.StorageLocationEntity
 import cl.hogar.superapp.data.local.VisibilityMode
+import cl.hogar.superapp.data.local.formatStockQuantity
 import cl.hogar.superapp.data.ocr_and_sync.ParsedLiderReceiptItem
 import cl.hogar.superapp.data.ocr_and_sync.PdfReceiptOcrImporter
 import cl.hogar.superapp.data.ocr_and_sync.ReceiptDateUtils
@@ -411,7 +412,10 @@ fun SafeClickableApartment3DCanvas(
     visibleInventory: List<InventoryDetailView>,
     viewerUserId: String = "",
     scale: Float = 38f,
-    canvasHeight: Dp = 240.dp
+    canvasHeight: Dp = 240.dp,
+    onQuickAdjustQuantity: ((InventoryDetailView, Double) -> Unit)? = null,
+    onEditStockItem: ((InventoryDetailView) -> Unit)? = null,
+    onAddStockAtLocation: ((StorageLocationEntity) -> Unit)? = null
 ) {
     var yawDeg by remember { mutableFloatStateOf(38f) }
     var pitchDeg by remember { mutableFloatStateOf(26f) }
@@ -563,12 +567,59 @@ fun SafeClickableApartment3DCanvas(
                     } else {
                         itemsInside.forEach { iv ->
                             val itemName = if (viewerUserId.isNotBlank()) iv.displayNameFor(viewerUserId) else iv.product.name
-                            Text("• $itemName — Cantidad: ${iv.inventory.currentQuantity}", style = MaterialTheme.typography.bodyMedium)
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "$itemName · Cant: ${formatStockQuantity(iv.inventory.currentQuantity)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (onQuickAdjustQuantity != null || onEditStockItem != null) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (onQuickAdjustQuantity != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        onQuickAdjustQuantity(iv, (iv.inventory.currentQuantity - 1.0).coerceAtLeast(0.0))
+                                                    }
+                                                ) { Text("-1") }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        onQuickAdjustQuantity(iv, iv.inventory.currentQuantity + 1.0)
+                                                    }
+                                                ) { Text("+1") }
+                                            }
+                                            if (onEditStockItem != null) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        selectedLocationDialog = null
+                                                        onEditStockItem(iv)
+                                                    }
+                                                ) { Text("Editar") }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             },
             confirmButton = {
+                if (onAddStockAtLocation != null) {
+                    Button(
+                        onClick = {
+                            selectedLocationDialog = null
+                            onAddStockAtLocation(loc)
+                        }
+                    ) {
+                        Text("+ Agregar Aquí")
+                    }
+                }
+            },
+            dismissButton = {
                 TextButton(onClick = { selectedLocationDialog = null }) { Text("Cerrar") }
             }
         )

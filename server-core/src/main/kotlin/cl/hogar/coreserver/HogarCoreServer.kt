@@ -98,6 +98,8 @@ data class InventoryObjectDto(
     val visibilityMode: String = "PUBLIC",
     val apparentItemName: String? = null,
     val apparentValueClp: Int? = null,
+    val unitPriceClp: Int = 0,
+    val isDeleted: Boolean = false,
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -978,15 +980,20 @@ object CoreRepository {
         }
         val home = state.homes[homeId]
             ?: return ApiOutcome(404, error = "Hogar '$homeId' no encontrado.")
-        mergeHomeSync(home, req)
+        mergeHomeSync(home, req, userId)
         return ApiOutcome(200, body = buildPrivacyFilteredResponse(home, userId))
     }
 
     fun buildPrivacyFilteredResponse(home: HomeRecord, viewerUserId: String): HomeSyncResponse {
         val filteredInventory = home.inventoryObjects.mapNotNull { obj ->
-            if (obj.ownerUserId == viewerUserId || obj.visibilityMode == "PUBLIC") obj
+            if (obj.isDeleted) null
+            else if (obj.ownerUserId == viewerUserId || obj.visibilityMode == "PUBLIC") obj
             else if (obj.visibilityMode == "HIDDEN") null
-            else obj.copy(productName = obj.apparentItemName ?: "Artículo reservado")
+            else obj.copy(
+                productName = obj.apparentItemName ?: "Artículo reservado",
+                unitPriceClp = obj.apparentValueClp ?: obj.unitPriceClp,
+                apparentItemName = null
+            )
         }
         val filteredReceipts = home.pastReceipts.map { receipt ->
             val visibleItems = receipt.items.mapNotNull { item ->
@@ -1035,7 +1042,7 @@ object CoreRepository {
     }
 
     @Synchronized
-    fun mergeHomeSync(home: HomeRecord, req: HomeSyncRequest) {
+    fun mergeHomeSync(home: HomeRecord, req: HomeSyncRequest, actorUserId: String = "") {
         req.sectors3D.forEach { inc ->
             val idx = home.sectors3D.indexOfFirst { it.sectorId == inc.sectorId }
             if (idx == -1) home.sectors3D.add(inc) else if (inc.updatedAtMillis >= home.sectors3D[idx].updatedAtMillis) home.sectors3D[idx] = inc
@@ -1046,7 +1053,31 @@ object CoreRepository {
         }
         req.inventoryObjects.forEach { inc ->
             val idx = home.inventoryObjects.indexOfFirst { it.inventoryId == inc.inventoryId }
-            if (idx == -1) home.inventoryObjects.add(inc) else if (inc.updatedAtMillis >= home.inventoryObjects[idx].updatedAtMillis) home.inventoryObjects[idx] = inc
+            if (inc.isDeleted) {
+                if (idx != -1 && inc.updatedAtMillis >= home.inventoryObjects[idx].updatedAtMillis) {
+                    val existing = home.inventoryObjects[idx]
+                    val canDelete = actorUserId.isBlank() ||
+                        existing.ownerUserId == actorUserId ||
+                        existing.visibilityMode != "HIDDEN"
+                    if (canDelete) {
+                        home.inventoryObjects.removeAt(idx)
+                    }
+                }
+            } else if (idx == -1) {
+                home.inventoryObjects.add(inc)
+            } else if (inc.updatedAtMillis >= home.inventoryObjects[idx].updatedAtMillis) {
+                val existing = home.inventoryObjects[idx]
+                if (actorUserId.isNotBlank() && existing.ownerUserId != actorUserId && existing.visibilityMode != "PUBLIC") {
+                    home.inventoryObjects[idx] = existing.copy(
+                        locationId = inc.locationId,
+                        currentQuantity = inc.currentQuantity,
+                        minThreshold = inc.minThreshold,
+                        updatedAtMillis = inc.updatedAtMillis
+                    )
+                } else {
+                    home.inventoryObjects[idx] = inc
+                }
+            }
         }
         req.priceRecords.forEach { inc ->
             if (home.priceRecords.none { it.recordId == inc.recordId && it.recordedAtMillis == inc.recordedAtMillis }) home.priceRecords.add(inc)

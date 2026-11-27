@@ -312,6 +312,7 @@ data class InventoryItemEntity(
     val visibilityMode: String = VisibilityMode.PUBLIC,
     val apparentItemName: String? = null,
     val apparentValueClp: Int? = null,
+    val isDeleted: Boolean = false,
     val updatedAtMillis: Long = System.currentTimeMillis(),
     val syncStatus: String = SyncState.PENDING_UPLOAD
 )
@@ -323,6 +324,15 @@ data class InventoryDetailView(
     @Relation(parentColumn = "locationId", entityColumn = "locationId")
     val location: StorageLocationEntity
 )
+
+fun formatStockQuantity(qty: Double): String {
+    val clean = if (qty < 0.0) 0.0 else qty
+    return if (clean % 1.0 == 0.0) {
+        clean.toLong().toString()
+    } else {
+        clean.toBigDecimal().stripTrailingZeros().toPlainString()
+    }
+}
 
 // =========================================================================
 // 6. SOLICITUDES DE COMPRA MULTI-USUARIO Y LISTA EN TIEMPO REAL (POR homeId)
@@ -550,12 +560,39 @@ interface HogarDao {
     }
 
     @Transaction
-    @Query("SELECT * FROM inventory_items WHERE homeId = :homeId")
+    @Query("SELECT * FROM inventory_items WHERE homeId = :homeId AND isDeleted = 0 ORDER BY updatedAtMillis DESC")
     fun observeInventoryForHome(homeId: String): Flow<List<InventoryDetailView>>
 
     @Transaction
     @Query("SELECT * FROM inventory_items WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
     suspend fun getPendingInventory(homeId: String): List<InventoryDetailView>
+
+    @Query("DELETE FROM inventory_items WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND isDeleted = 1")
+    suspend fun pruneSyncedDeletedInventory(homeId: String)
+
+    @Transaction
+    suspend fun ensureDefaultLocationForHome(homeId: String): Long {
+        val existingLoc = getLocationsForHomeOnce(homeId).firstOrNull()
+        if (existingLoc != null) return existingLoc.locationId
+        val sectorId = getSectorsForHomeOnce(homeId).firstOrNull()?.sectorId
+            ?: upsertSector(
+                SectorEntity(
+                    homeId = homeId,
+                    name = "General",
+                    syncStatus = SyncState.PENDING_UPLOAD
+                )
+            )
+        return upsertLocation(
+            StorageLocationEntity(
+                homeId = homeId,
+                sectorId = sectorId,
+                name = "Sin asignar",
+                subCompartment = "General",
+                storageType = "AMBIENTE",
+                syncStatus = SyncState.PENDING_UPLOAD
+            )
+        )
+    }
 
     @Query("DELETE FROM inventory_items WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND (ownerUserId = :viewerUserId OR visibilityMode != 'HIDDEN') AND inventoryId NOT IN (:keepIds)")
     suspend fun deleteSyncedVisibleInventoryNotIn(homeId: String, viewerUserId: String, keepIds: List<Long>)
@@ -725,7 +762,7 @@ interface HogarDao {
         PurchaseRequestEntity::class,
         ShoppingCartItemEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -788,6 +825,12 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE inventory_items ADD COLUMN isDeleted INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -795,7 +838,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "hogar_superapp_v3.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,11 +19,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -81,6 +85,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -92,6 +97,7 @@ import cl.hogar.superapp.data.local.HogarDao
 import cl.hogar.superapp.data.local.HomeEntity
 import cl.hogar.superapp.data.local.HomeMembershipEntity
 import cl.hogar.superapp.data.local.InventoryDetailView
+import cl.hogar.superapp.data.local.InventoryItemEntity
 import cl.hogar.superapp.data.local.MiDepartamento3DSeeder
 import cl.hogar.superapp.data.local.PastPurchaseReceiptEntity
 import cl.hogar.superapp.data.local.PriceRecordEntity
@@ -104,11 +110,14 @@ import cl.hogar.superapp.data.local.RequestItemsCodec
 import cl.hogar.superapp.data.local.RequestScope
 import cl.hogar.superapp.data.local.RequestStatus
 import cl.hogar.superapp.data.local.RequestedShoppingItem
+import cl.hogar.superapp.data.local.SectorEntity
 import cl.hogar.superapp.data.local.SectorWithLocations
 import cl.hogar.superapp.data.local.ShoppingCartItemEntity
+import cl.hogar.superapp.data.local.StorageLocationEntity
 import cl.hogar.superapp.data.local.SyncState
 import cl.hogar.superapp.data.local.UserAccountEntity
 import cl.hogar.superapp.data.local.VisibilityMode
+import cl.hogar.superapp.data.local.formatStockQuantity
 import cl.hogar.superapp.data.ocr_and_sync.AppSessionPrefs
 import cl.hogar.superapp.data.ocr_and_sync.AppVersionInfo
 import cl.hogar.superapp.data.ocr_and_sync.AuthRequiredException
@@ -489,8 +498,17 @@ fun HogarSuperAppV2(
                 )
                 2 -> Apartment3DAndStockScreen(
                     activeUserId = activeUserId,
+                    activeHomeId = activeHomeId,
+                    manualServerUrl = manualServerUrl,
+                    activeApiToken = activeApiToken,
                     sectorsWithLocations = sectorsWithLocations,
                     inventoryItems = inventoryItems,
+                    dao = dao,
+                    syncManager = syncManager,
+                    onAuthRequired = { triggerReauth() },
+                    onShowMessage = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    },
                     onSeed3DApartment = {
                         scope.launch(Dispatchers.IO) {
                             MiDepartamento3DSeeder.seedRealApartment3D(dao, activeHomeId)
@@ -1847,19 +1865,234 @@ fun OcrPricesAndReceiptsScreen(
 }
 
 // =========================================================================
-// 3. PANTALLA DE HOGAR 3D Y STOCK (CON VISOR SEGURO Y TOCAR CUADROS AMARILLOS)
+// 3. PANTALLA DE HOGAR 3D Y STOCK (CON VISOR SEGURO Y EDICIÓN COMPLETA DE STOCK)
 // =========================================================================
 
 @Composable
 fun Apartment3DAndStockScreen(
     activeUserId: String,
+    activeHomeId: String,
+    manualServerUrl: String,
+    activeApiToken: String,
     sectorsWithLocations: List<SectorWithLocations>,
     inventoryItems: List<InventoryDetailView>,
+    dao: HogarDao,
+    syncManager: FullBiDirectionalSyncManager,
+    onAuthRequired: () -> Unit,
+    onShowMessage: (String) -> Unit,
     onSeed3DApartment: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var zoomScale by remember { mutableFloatStateOf(38f) }
     var is3DMinimized by remember { mutableStateOf(false) }
-    val visibleInventory = inventoryItems.filter { it.isVisibleTo(activeUserId) }
+    var stockSearchQuery by remember { mutableStateOf("") }
+    var showStockEditor by remember { mutableStateOf(false) }
+    var editingStockItem by remember { mutableStateOf<InventoryDetailView?>(null) }
+    var preselectedLocationId by remember { mutableStateOf<Long?>(null) }
+    var pendingDeleteItem by remember { mutableStateOf<InventoryDetailView?>(null) }
+
+    val sectorById = remember(sectorsWithLocations) {
+        sectorsWithLocations.associate { it.sector.sectorId to it.sector }
+    }
+    val visibleInventory = remember(inventoryItems, activeUserId) {
+        inventoryItems.filter { it.isVisibleTo(activeUserId) }
+    }
+    val filteredInventory = remember(visibleInventory, stockSearchQuery, sectorById) {
+        val q = stockSearchQuery.trim()
+        if (q.isBlank()) {
+            visibleInventory
+        } else {
+            visibleInventory.filter { iv ->
+                val itemName = iv.displayNameFor(activeUserId)
+                val secName = sectorById[iv.location.sectorId]?.name.orEmpty()
+                itemName.contains(q, ignoreCase = true) ||
+                    iv.location.name.contains(q, ignoreCase = true) ||
+                    secName.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    fun syncAfterStockMutation(localFeedback: String) {
+        scope.launch(Dispatchers.IO) {
+            val res = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+            withContext(Dispatchers.Main) {
+                if (res.exceptionOrNull() is AuthRequiredException) {
+                    onAuthRequired()
+                    onShowMessage(res.exceptionOrNull()?.message ?: localFeedback)
+                } else {
+                    onShowMessage(res.getOrElse { localFeedback })
+                }
+            }
+        }
+    }
+
+    fun quickAdjustQuantity(itemView: InventoryDetailView, newQty: Double) {
+        val cleanQty = newQty.coerceAtLeast(0.0)
+        scope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            dao.upsertInventoryItem(
+                itemView.inventory.copy(
+                    currentQuantity = cleanQty,
+                    updatedAtMillis = now,
+                    syncStatus = SyncState.PENDING_UPLOAD
+                )
+            )
+            val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+            withContext(Dispatchers.Main) {
+                val msg = if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                    onAuthRequired()
+                    syncRes.exceptionOrNull()?.message ?: "Cantidad actualizada localmente."
+                } else if (syncRes.isSuccess) {
+                    "Cantidad de '${itemView.displayNameFor(activeUserId)}' -> ${formatStockQuantity(cleanQty)}."
+                } else {
+                    "Cantidad guardada localmente (${formatStockQuantity(cleanQty)})."
+                }
+                onShowMessage(msg)
+            }
+        }
+    }
+
+    if (showStockEditor) {
+        StockItemEditorDialog(
+            activeUserId = activeUserId,
+            activeHomeId = activeHomeId,
+            sectorsWithLocations = sectorsWithLocations,
+            editingItem = editingStockItem,
+            preselectedLocationId = preselectedLocationId,
+            onDismiss = {
+                showStockEditor = false
+                editingStockItem = null
+                preselectedLocationId = null
+            },
+            onSave = { name, locationId, quantity, minThreshold, unitPriceClp, visibilityMode, apparentName, apparentPriceClp ->
+                val currentEditing = editingStockItem
+                showStockEditor = false
+                editingStockItem = null
+                preselectedLocationId = null
+                scope.launch(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    val resolvedLocationId = if (locationId > 0L) {
+                        locationId
+                    } else {
+                        dao.ensureDefaultLocationForHome(activeHomeId)
+                    }
+                    val canEditIdentity = currentEditing == null ||
+                        currentEditing.inventory.ownerUserId == activeUserId ||
+                        currentEditing.inventory.visibilityMode == VisibilityMode.PUBLIC
+
+                    val targetProductId: Long
+                    if (canEditIdentity) {
+                        val existingProd = dao.findProductByName(name)
+                        targetProductId = if (existingProd != null) {
+                            dao.updateProductRow(
+                                existingProd.copy(
+                                    name = name,
+                                    lastKnownPrice = if (unitPriceClp > 0) unitPriceClp else existingProd.lastKnownPrice,
+                                    syncStatus = SyncState.PENDING_UPLOAD
+                                )
+                            )
+                            existingProd.productId
+                        } else {
+                            dao.upsertProduct(
+                                ProductEntity(
+                                    productId = 0L,
+                                    name = name,
+                                    lastKnownPrice = unitPriceClp,
+                                    syncStatus = SyncState.PENDING_UPLOAD
+                                )
+                            )
+                        }
+                    } else {
+                        targetProductId = currentEditing!!.product.productId
+                    }
+
+                    val targetInventoryId = currentEditing?.inventory?.inventoryId ?: now
+                    val itemEntity = if (currentEditing != null && !canEditIdentity) {
+                        currentEditing.inventory.copy(
+                            locationId = resolvedLocationId,
+                            currentQuantity = quantity,
+                            minThreshold = minThreshold,
+                            isDeleted = false,
+                            updatedAtMillis = now,
+                            syncStatus = SyncState.PENDING_UPLOAD
+                        )
+                    } else {
+                        InventoryItemEntity(
+                            inventoryId = targetInventoryId,
+                            homeId = activeHomeId,
+                            productId = targetProductId,
+                            locationId = resolvedLocationId,
+                            ownerUserId = currentEditing?.inventory?.ownerUserId ?: activeUserId,
+                            currentQuantity = quantity,
+                            minThreshold = minThreshold,
+                            shelfHeightRatio = currentEditing?.inventory?.shelfHeightRatio ?: 0.5f,
+                            visibilityMode = visibilityMode,
+                            apparentItemName = apparentName,
+                            apparentValueClp = apparentPriceClp,
+                            isDeleted = false,
+                            updatedAtMillis = now,
+                            syncStatus = SyncState.PENDING_UPLOAD
+                        )
+                    }
+                    dao.upsertInventoryItem(itemEntity)
+                    val feedback = if (currentEditing != null) {
+                        "Stock '$name' actualizado localmente."
+                    } else {
+                        "Stock '$name' agregado localmente."
+                    }
+                    val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                    withContext(Dispatchers.Main) {
+                        if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                            onAuthRequired()
+                            onShowMessage(syncRes.exceptionOrNull()?.message ?: feedback)
+                        } else {
+                            onShowMessage(syncRes.getOrElse { feedback })
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    pendingDeleteItem?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteItem = null },
+            title = { Text("Eliminar del Stock") },
+            text = { Text("¿Eliminar '${target.displayNameFor(activeUserId)}' (${formatStockQuantity(target.inventory.currentQuantity)} u.) de ${target.location.name}?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteItem = null
+                        scope.launch(Dispatchers.IO) {
+                            dao.upsertInventoryItem(
+                                target.inventory.copy(
+                                    isDeleted = true,
+                                    updatedAtMillis = System.currentTimeMillis(),
+                                    syncStatus = SyncState.PENDING_UPLOAD
+                                )
+                            )
+                            val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                            withContext(Dispatchers.Main) {
+                                if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                                    onAuthRequired()
+                                    onShowMessage(syncRes.exceptionOrNull()?.message ?: "Objeto eliminado localmente.")
+                                } else {
+                                    onShowMessage(syncRes.getOrElse { "Objeto eliminado localmente." })
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteItem = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1895,7 +2128,7 @@ fun Apartment3DAndStockScreen(
 
                     if (!is3DMinimized) {
                         Text(
-                            text = "Toca cualquier cuadro amarillo para ver sus compartimentos y stock actual.",
+                            text = "Toca cualquier cuadro amarillo para ver, ajustar o agregar stock en ese mueble.",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Button(onClick = onSeed3DApartment) {
@@ -1913,7 +2146,20 @@ fun Apartment3DAndStockScreen(
                     visibleInventory = visibleInventory,
                     viewerUserId = activeUserId,
                     scale = zoomScale,
-                    canvasHeight = 235.dp
+                    canvasHeight = 235.dp,
+                    onQuickAdjustQuantity = { itemView, newQty ->
+                        quickAdjustQuantity(itemView, newQty)
+                    },
+                    onEditStockItem = { itemView ->
+                        editingStockItem = itemView
+                        preselectedLocationId = itemView.location.locationId
+                        showStockEditor = true
+                    },
+                    onAddStockAtLocation = { loc ->
+                        editingStockItem = null
+                        preselectedLocationId = loc.locationId
+                        showStockEditor = true
+                    }
                 )
             }
 
@@ -1934,53 +2180,462 @@ fun Apartment3DAndStockScreen(
         }
 
         item(key = "stock_title") {
-            Text(
-                text = "Stock Visible (${visibleInventory.size})",
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 4.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Stock Visible (${filteredInventory.size})",
+                    fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = {
+                        editingStockItem = null
+                        preselectedLocationId = sectorsWithLocations.firstOrNull()?.locations?.firstOrNull()?.locationId
+                        showStockEditor = true
+                    }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Agregar Stock")
+                }
+            }
         }
 
-        if (visibleInventory.isEmpty()) {
+        if (visibleInventory.isNotEmpty() || stockSearchQuery.isNotBlank()) {
+            item(key = "stock_search") {
+                OutlinedTextField(
+                    value = stockSearchQuery,
+                    onValueChange = { stockSearchQuery = it },
+                    label = { Text("Buscar por producto, mueble o habitación") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        if (filteredInventory.isEmpty()) {
             item(key = "stock_empty") {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "No hay objetos visibles en stock para este usuario.",
+                        text = if (visibleInventory.isEmpty()) {
+                            "No hay objetos en stock. Toca 'Agregar Stock' o toca un cuadro amarillo en el mapa 3D."
+                        } else {
+                            "Ningún objeto coincide con '$stockSearchQuery'."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
             }
         } else {
-            items(visibleInventory, key = { it.inventory.inventoryId }) { itemView ->
+            items(filteredInventory, key = { it.inventory.inventoryId }) { itemView ->
+                val visibleName = itemView.displayNameFor(activeUserId)
+                val secName = sectorById[itemView.location.sectorId]?.name
+                val locLabel = if (!secName.isNullOrBlank()) "$secName · ${itemView.location.name}" else itemView.location.name
+                val isLowStock = itemView.inventory.currentQuantity <= itemView.inventory.minThreshold
+                val price = itemView.displayUnitPriceFor(activeUserId)
+                val ownerPrivacyNote = if (
+                    itemView.inventory.ownerUserId == activeUserId &&
+                    itemView.inventory.visibilityMode != VisibilityMode.PUBLIC
+                ) {
+                    if (itemView.inventory.visibilityMode == VisibilityMode.HIDDEN) {
+                        "🔒 Oculto para otros usuarios"
+                    } else {
+                        "🎭 Camuflado -> '${itemView.inventory.apparentItemName ?: "Artículo de Hogar"}' (${formatClp(itemView.inventory.apparentValueClp ?: price)})"
+                    }
+                } else null
+
                 Card(modifier = Modifier.fillMaxWidth()) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(itemView.displayNameFor(activeUserId), fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Ubicación: ${itemView.location.name} · Cant: ${itemView.inventory.currentQuantity}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(visibleName, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "$locLabel · Cant: ${formatStockQuantity(itemView.inventory.currentQuantity)}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                if (isLowStock) {
+                                    Text(
+                                        text = "⚠️ Bajo stock (mín: ${formatStockQuantity(itemView.inventory.minThreshold)})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                if (ownerPrivacyNote != null) {
+                                    Text(
+                                        text = ownerPrivacyNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            if (price > 0) {
+                                Text(
+                                    text = formatClp(price),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
-                        val price = itemView.displayUnitPriceFor(activeUserId)
-                        if (price > 0) {
-                            Text(
-                                text = formatClp(price),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    quickAdjustQuantity(itemView, (itemView.inventory.currentQuantity - 1.0).coerceAtLeast(0.0))
+                                }
+                            ) {
+                                Icon(Icons.Default.Remove, contentDescription = "Restar 1")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    quickAdjustQuantity(itemView, itemView.inventory.currentQuantity + 1.0)
+                                }
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "Sumar 1")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    editingStockItem = itemView
+                                    preselectedLocationId = itemView.location.locationId
+                                    showStockEditor = true
+                                }
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Editar")
+                            }
+                            OutlinedButton(
+                                onClick = { pendingDeleteItem = itemView }
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Eliminar")
+                            }
                         }
                     }
                 }
             }
         }
+        item(key = "stock_bottom_spacer") { Spacer(modifier = Modifier.height(16.dp)) }
     }
+}
+
+@Composable
+private fun StockItemEditorDialog(
+    activeUserId: String,
+    activeHomeId: String,
+    sectorsWithLocations: List<SectorWithLocations>,
+    editingItem: InventoryDetailView?,
+    preselectedLocationId: Long?,
+    onDismiss: () -> Unit,
+    onSave: (
+        name: String,
+        locationId: Long,
+        quantity: Double,
+        minThreshold: Double,
+        unitPriceClp: Int,
+        visibilityMode: String,
+        apparentName: String?,
+        apparentPriceClp: Int?
+    ) -> Unit
+) {
+    val canEditIdentityAndPrivacy = editingItem == null ||
+        editingItem.inventory.ownerUserId == activeUserId ||
+        editingItem.inventory.visibilityMode == VisibilityMode.PUBLIC
+
+    val locationOptions = remember(sectorsWithLocations) {
+        sectorsWithLocations.flatMap { swl ->
+            swl.locations.map { loc -> swl.sector to loc }
+        }
+    }
+
+    var productName by remember(editingItem) {
+        mutableStateOf(
+            when {
+                editingItem == null -> ""
+                canEditIdentityAndPrivacy -> editingItem.product.name
+                else -> editingItem.displayNameFor(activeUserId)
+            }
+        )
+    }
+    var selectedLocationId by remember(editingItem, preselectedLocationId, locationOptions) {
+        mutableStateOf(
+            editingItem?.location?.locationId
+                ?: preselectedLocationId
+                ?: locationOptions.firstOrNull()?.second?.locationId
+                ?: 0L
+        )
+    }
+    var locationFilter by remember { mutableStateOf("") }
+    var isLocationPickerExpanded by remember { mutableStateOf(editingItem == null) }
+
+    var qtyText by remember(editingItem) {
+        mutableStateOf(formatStockQuantity(editingItem?.inventory?.currentQuantity ?: 1.0))
+    }
+    var minThresholdText by remember(editingItem) {
+        mutableStateOf(formatStockQuantity(editingItem?.inventory?.minThreshold ?: 1.0))
+    }
+    var unitPriceText by remember(editingItem) {
+        val existingPrice = editingItem?.product?.lastKnownPrice ?: 0
+        mutableStateOf(if (existingPrice > 0) existingPrice.toString() else "")
+    }
+    var visibilityMode by remember(editingItem) {
+        mutableStateOf(editingItem?.inventory?.visibilityMode ?: VisibilityMode.PUBLIC)
+    }
+    var apparentName by remember(editingItem) {
+        mutableStateOf(editingItem?.inventory?.apparentItemName ?: "")
+    }
+    var apparentPriceText by remember(editingItem) {
+        mutableStateOf(editingItem?.inventory?.apparentValueClp?.toString() ?: "")
+    }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val selectedOptionLabel = remember(selectedLocationId, locationOptions) {
+        val match = locationOptions.firstOrNull { it.second.locationId == selectedLocationId }
+        if (match != null) "${match.first.name} · ${match.second.name}" else "General · Sin asignar (se creará automáticamente)"
+    }
+    val filteredLocations = remember(locationOptions, locationFilter) {
+        val q = locationFilter.trim()
+        if (q.isBlank()) locationOptions
+        else locationOptions.filter { (sec, loc) ->
+            sec.name.contains(q, ignoreCase = true) || loc.name.contains(q, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (editingItem == null) "Agregar Objeto al Stock" else "Editar Objeto en Stock") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (canEditIdentityAndPrivacy) {
+                    OutlinedTextField(
+                        value = productName,
+                        onValueChange = { productName = it; validationError = null },
+                        label = { Text("Nombre del producto / objeto") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        text = "Artículo: $productName (camuflado por otro miembro; solo puedes ajustar cantidad/ubicación)",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Selector de habitación y mueble
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isLocationPickerExpanded = !isLocationPickerExpanded },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Ubicación (Habitación · Mueble)", style = MaterialTheme.typography.labelMedium)
+                                Text(selectedOptionLabel, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            }
+                            TextButton(onClick = { isLocationPickerExpanded = !isLocationPickerExpanded }) {
+                                Text(if (isLocationPickerExpanded) "Ocultar" else "Cambiar")
+                            }
+                        }
+                        if (isLocationPickerExpanded && locationOptions.isNotEmpty()) {
+                            OutlinedTextField(
+                                value = locationFilter,
+                                onValueChange = { locationFilter = it },
+                                label = { Text("Filtrar mueble o habitación") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 160.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                filteredLocations.forEach { (sec, loc) ->
+                                    val isSel = loc.locationId == selectedLocationId
+                                    FilterChip(
+                                        selected = isSel,
+                                        onClick = {
+                                            selectedLocationId = loc.locationId
+                                            isLocationPickerExpanded = false
+                                        },
+                                        label = { Text("${sec.name} · ${loc.name}") }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Cantidad actual y mínimo de alerta
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(onClick = {
+                        val cur = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                        qtyText = formatStockQuantity((cur - 1.0).coerceAtLeast(0.0))
+                    }) { Text("-1") }
+
+                    OutlinedTextField(
+                        value = qtyText,
+                        onValueChange = { qtyText = it; validationError = null },
+                        label = { Text("Cantidad") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedButton(onClick = {
+                        val cur = qtyText.replace(',', '.').toDoubleOrNull() ?: 0.0
+                        qtyText = formatStockQuantity(cur + 1.0)
+                    }) { Text("+1") }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = minThresholdText,
+                        onValueChange = { minThresholdText = it },
+                        label = { Text("Mín. alerta") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (canEditIdentityAndPrivacy) {
+                        OutlinedTextField(
+                            value = unitPriceText,
+                            onValueChange = { unitPriceText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Precio ref. ($)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                if (canEditIdentityAndPrivacy && (editingItem == null || editingItem.inventory.ownerUserId == activeUserId)) {
+                    Text("Privacidad en este hogar ($activeHomeId):", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = visibilityMode == VisibilityMode.PUBLIC,
+                            onClick = { visibilityMode = VisibilityMode.PUBLIC },
+                            label = { Text("Público") }
+                        )
+                        FilterChip(
+                            selected = visibilityMode == VisibilityMode.HIDDEN,
+                            onClick = { visibilityMode = VisibilityMode.HIDDEN },
+                            label = { Text("Oculto") }
+                        )
+                        FilterChip(
+                            selected = visibilityMode == VisibilityMode.CAMOUFLAGED,
+                            onClick = { visibilityMode = VisibilityMode.CAMOUFLAGED },
+                            label = { Text("Camuflado") }
+                        )
+                    }
+                    if (visibilityMode == VisibilityMode.CAMOUFLAGED) {
+                        OutlinedTextField(
+                            value = apparentName,
+                            onValueChange = { apparentName = it },
+                            label = { Text("Nombre aparente para otros") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = apparentPriceText,
+                            onValueChange = { apparentPriceText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Precio aparente ($)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (!validationError.isNullOrBlank()) {
+                    Text(
+                        text = validationError!!,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val cleanName = productName.trim()
+                    val parsedQty = qtyText.trim().replace(',', '.').toDoubleOrNull()
+                    val parsedMin = minThresholdText.trim().replace(',', '.').toDoubleOrNull() ?: 1.0
+                    val parsedPrice = unitPriceText.trim().toIntOrNull() ?: 0
+                    if (canEditIdentityAndPrivacy && cleanName.isBlank()) {
+                        validationError = "Ingresa el nombre del objeto."
+                        return@Button
+                    }
+                    if (parsedQty == null || parsedQty < 0.0) {
+                        validationError = "Ingresa una cantidad numérica válida (>= 0)."
+                        return@Button
+                    }
+                    onSave(
+                        cleanName,
+                        selectedLocationId,
+                        parsedQty,
+                        parsedMin.coerceAtLeast(0.0),
+                        parsedPrice.coerceAtLeast(0),
+                        visibilityMode,
+                        if (visibilityMode == VisibilityMode.CAMOUFLAGED) apparentName.trim().ifBlank { null } else null,
+                        if (visibilityMode == VisibilityMode.CAMOUFLAGED) apparentPriceText.trim().toIntOrNull() else null
+                    )
+                }
+            ) {
+                Text("Guardar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 // =========================================================================

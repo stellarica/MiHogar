@@ -4,6 +4,7 @@ import cl.hogar.superapp.data.local.PurchaseRequestEntity
 import cl.hogar.superapp.data.local.RequestItemsCodec
 import cl.hogar.superapp.data.local.RequestStatus
 import cl.hogar.superapp.data.local.RequestedShoppingItem
+import cl.hogar.superapp.data.local.formatStockQuantity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -336,5 +337,13 @@ class LiderReceiptOcrTest {
             updatedAtMillis = now - (15L * 24L * 60L * 60L * 1000L)
         )
         assertFalse(oldPending.isExpired(now))
+    }
+
+    @Test
+    fun formatsStockQuantitiesCleanly() {
+        assertEquals("6", formatStockQuantity(6.0))
+        assertEquals("1.5", formatStockQuantity(1.5))
+        assertEquals("0", formatStockQuantity(0.0))
+        assertEquals("0", formatStockQuantity(-2.0))
     }
 }

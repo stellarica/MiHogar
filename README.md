@@ -14,9 +14,10 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
   - **Historial de Precios por Producto con Fechas (`🏷️ Precios`)**: captura minimizable y listado agrupado por nombre de producto con historial cronológico de fechas y tiendas.
   - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` en alta resolución, enderezado automático de páginas inclinadas y editor completo totalmente desplazable y minimizable.
   - Parsers calibrados para flejes de góndola (incluyendo promos `4x$2.390 + P. unitario`) y boletas de Lider Chile (`LiderShelfTagOcrParser`, `LiderReceiptOcrParser`).
-- **Hogar 3D y Stock**:
+- **Hogar 3D y Stock (Creación y Edición In-App)**:
   - Pestaña completamente **desplazable verticalmente** y **minimizable** (`Minimizar 3D` / `Mostrar 3D`) para priorizar la lista de stock visible.
-  - Visor 3D interactivo (`SafeClickableApartment3DCanvas`): rota con gestos y toca cualquier **cuadro amarillo** (mueble/almacenamiento) para ver sus compartimentos y los productos guardados en su interior.
+  - Agrega, edita (nombre, habitación/mueble, cantidad, mínimo de alerta, precio de referencia y privacidad `Público`/`Oculto`/`Camuflado`), ajusta rápidamente (`-` / `+`) o elimina objetos de stock directamente desde la app, con filtro de búsqueda y sincronización bidireccional (Room v6 -> `HogarCoreServer`).
+  - Visor 3D interactivo (`SafeClickableApartment3DCanvas`): rota con gestos y toca cualquier **cuadro amarillo** (mueble/almacenamiento) para ajustar cantidades (`-1`/`+1`), editar artículos o tocar `+ Agregar Aquí` directo en ese mueble.
   - Seeder idempotente (`MiDepartamento3DSeeder`) con 8 habitaciones/sectores y 29 ubicaciones reales.
 - **Solicitudes de Compra Multi-Usuario**: solicitudes con **múltiples productos**, editables mientras estén pendientes, alcance simple (`Para todos` o `Solo yo`), botón **`Marcar Comprado`**, caducidad automática a los **7 días** de compradas y notificación al solicitante al cumplirse.
 - **Sesión Persistente, Auth Bearer 256-bit, Notificaciones y OTA Horaria**:
@@ -49,7 +50,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.1 / versionCode 11)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.2 / versionCode 12)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA

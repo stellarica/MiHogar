@@ -818,6 +818,8 @@
           visibilityMode: String(item.visibilityMode || 'PUBLIC'),
           apparentItemName: item.apparentItemName ? String(item.apparentItemName) : null,
           apparentValueClp: item.apparentValueClp != null && item.apparentValueClp !== '' ? Number(item.apparentValueClp) : null,
+          unitPriceClp: Number(item.unitPriceClp) || 0,
+          isDeleted: Boolean(item.isDeleted),
           updatedAtMillis: Number(item.updatedAtMillis) || Date.now()
         }));
         h.priceRecords = h.priceRecords || [];
@@ -1964,6 +1966,8 @@
         visibilityMode: document.getElementById('inv-vis').value,
         apparentItemName: appName || null,
         apparentValueClp: appPriceRaw ? Number(appPriceRaw) : null,
+        unitPriceClp: existing && existing.unitPriceClp ? Number(existing.unitPriceClp) : 0,
+        isDeleted: false,
         updatedAtMillis: now
       };
       const idx = home.inventoryObjects.findIndex(x => x.inventoryId === item.inventoryId);

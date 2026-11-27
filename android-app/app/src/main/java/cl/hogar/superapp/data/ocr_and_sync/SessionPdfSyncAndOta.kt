@@ -270,6 +270,8 @@ data class RemoteInventoryDto(
     val visibilityMode: String = "PUBLIC",
     val apparentItemName: String? = null,
     val apparentValueClp: Int? = null,
+    val unitPriceClp: Int = 0,
+    val isDeleted: Boolean = false,
     val updatedAtMillis: Long = 0L
 )
 
@@ -421,6 +423,8 @@ class FullBiDirectionalSyncManager(
                     visibilityMode = it.inventory.visibilityMode,
                     apparentItemName = it.inventory.apparentItemName,
                     apparentValueClp = it.inventory.apparentValueClp,
+                    unitPriceClp = it.product.lastKnownPrice,
+                    isDeleted = it.inventory.isDeleted,
                     updatedAtMillis = it.inventory.updatedAtMillis
                 )
             }
@@ -608,22 +612,36 @@ class FullBiDirectionalSyncManager(
                     return createdLocId
                 }
 
-                // 3) Aplicar objetos de stock del servidor (incluidos los agregados o editados en Admin Dashboard)
+                // 3) Aplicar objetos de stock del servidor (incluidos los agregados o editados en Admin Dashboard o App)
                 val knownLocationIds = dao.getLocationsForHomeOnce(homeId).map { it.locationId }.toMutableSet()
+                val keptRemoteInvIds = mutableListOf<Long>()
                 remote.inventoryObjects.forEach { inv ->
+                    if (inv.isDeleted) return@forEach
+                    keptRemoteInvIds.add(inv.inventoryId)
                     val targetLocationId = if (inv.locationId > 0L && knownLocationIds.contains(inv.locationId)) {
                         inv.locationId
                     } else {
                         ensureFallbackLocationId().also { knownLocationIds.add(it) }
                     }
-                    val prodId = dao.upsertProduct(
-                        ProductEntity(
-                            productId = if (inv.productId > 0) inv.productId else 0L,
-                            name = inv.productName,
-                            lastKnownPrice = inv.apparentValueClp ?: 0,
-                            syncStatus = SyncState.SYNCED
+                    val resolvedPrice = if (inv.unitPriceClp > 0) inv.unitPriceClp else (inv.apparentValueClp ?: 0)
+                    val existingProd = dao.findProductByName(inv.productName)
+                    val prodId = if (existingProd != null) {
+                        if (resolvedPrice > 0 && resolvedPrice != existingProd.lastKnownPrice) {
+                            dao.updateProductRow(
+                                existingProd.copy(lastKnownPrice = resolvedPrice, syncStatus = SyncState.SYNCED)
+                            )
+                        }
+                        existingProd.productId
+                    } else {
+                        dao.upsertProduct(
+                            ProductEntity(
+                                productId = 0L,
+                                name = inv.productName,
+                                lastKnownPrice = resolvedPrice,
+                                syncStatus = SyncState.SYNCED
+                            )
                         )
-                    )
+                    }
                     dao.upsertInventoryItem(
                         InventoryItemEntity(
                             inventoryId = inv.inventoryId,
@@ -637,6 +655,7 @@ class FullBiDirectionalSyncManager(
                             visibilityMode = inv.visibilityMode,
                             apparentItemName = inv.apparentItemName,
                             apparentValueClp = inv.apparentValueClp,
+                            isDeleted = false,
                             updatedAtMillis = inv.updatedAtMillis,
                             syncStatus = SyncState.SYNCED
                         )
@@ -644,12 +663,12 @@ class FullBiDirectionalSyncManager(
                 }
 
                 // Podar elementos SYNCED eliminados en el servidor/Admin Dashboard en orden seguro
-                val keepInvIds = remote.inventoryObjects.map { it.inventoryId }
-                if (keepInvIds.isEmpty()) {
+                if (keptRemoteInvIds.isEmpty()) {
                     dao.deleteAllSyncedVisibleInventory(homeId, userId)
                 } else {
-                    dao.deleteSyncedVisibleInventoryNotIn(homeId, userId, keepInvIds)
+                    dao.deleteSyncedVisibleInventoryNotIn(homeId, userId, keptRemoteInvIds)
                 }
+                dao.pruneSyncedDeletedInventory(homeId)
 
                 val keepLocIds = (remote.locations3D.map { it.locationId } + fallbackLocationIds).distinct()
                 if (keepLocIds.isEmpty()) {
