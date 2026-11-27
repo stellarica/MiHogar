@@ -67,6 +67,7 @@ import cl.hogar.superapp.data.local.VisibilityMode
 import cl.hogar.superapp.data.local.formatStockQuantity
 import cl.hogar.superapp.data.ocr_and_sync.ParsedLiderReceiptItem
 import cl.hogar.superapp.data.ocr_and_sync.PdfReceiptOcrImporter
+import cl.hogar.superapp.data.ocr_and_sync.PriceCalculationUtils
 import cl.hogar.superapp.data.ocr_and_sync.ReceiptDateUtils
 import cl.hogar.superapp.data.ocr_and_sync.ReceiptVisionTextReconstructor
 import cl.hogar.superapp.displayNameFor
@@ -213,7 +214,8 @@ data class EditableReceiptItem(
     val unitPriceClp: Int,
     val discountClp: Int = 0,
     val barcodeEan: String? = null,
-    val visibilityMode: String = VisibilityMode.PUBLIC
+    val visibilityMode: String = VisibilityMode.PUBLIC,
+    val discountLabel: String? = null
 )
 
 @Composable
@@ -260,7 +262,8 @@ fun PdfReceiptImportAndReviewPanel(
                                 quantity = item.quantity,
                                 unitPriceClp = item.unitPriceClp,
                                 discountClp = item.discountClp,
-                                barcodeEan = item.barcodeEan
+                                barcodeEan = item.barcodeEan,
+                                discountLabel = item.discountLabel
                             )
                         )
                     }
@@ -352,15 +355,42 @@ fun PdfReceiptImportAndReviewPanel(
                                         label = { Text("Precio ($)") },
                                         modifier = Modifier.weight(1f)
                                     )
+                                    OutlinedTextField(
+                                        value = if (item.discountClp > 0) item.discountClp.toString() else "",
+                                        onValueChange = { v -> editableItems[idx] = item.copy(discountClp = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                                        label = { Text("Desc. ($)") },
+                                        modifier = Modifier.weight(0.9f)
+                                    )
                                     TextButton(onClick = { editableItems.removeAt(idx) }) {
                                         Text("Quitar")
                                     }
                                 }
                                 if (item.discountClp > 0) {
                                     Text(
-                                        text = "Descuento RF: -\$${item.discountClp}",
+                                        text = "Descuento RF${item.discountLabel?.let { " ($it)" }.orEmpty()}: -\$${item.discountClp}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                val previewSpec = PriceCalculationUtils.derivePriceHistoryFromReceiptItem(
+                                    quantity = item.quantity,
+                                    unitPriceClp = item.unitPriceClp,
+                                    discountClp = item.discountClp,
+                                    discountLabel = item.discountLabel
+                                )
+                                if (previewSpec != null && item.description.isNotBlank()) {
+                                    val previewMsg = when {
+                                        previewSpec.promoMinQty != null && previewSpec.promoBundlePriceClp != null ->
+                                            "🏷️ Historial: Oferta ${previewSpec.promoMinQty}x\$${previewSpec.promoBundlePriceClp} (unitario \$${previewSpec.capturedPriceClp})"
+                                        previewSpec.isOffer && previewSpec.normalPriceClp != null ->
+                                            "🏷️ Historial: Oferta \$${previewSpec.capturedPriceClp} (normal \$${previewSpec.normalPriceClp})"
+                                        else ->
+                                            "🏷️ Historial: \$${previewSpec.capturedPriceClp}"
+                                    }
+                                    Text(
+                                        text = previewMsg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
                             }

@@ -1278,12 +1278,20 @@ fun OcrPricesAndReceiptsScreen(
                     if (q.isBlank()) priceRecordsWithProduct
                     else priceRecordsWithProduct.filter {
                         it.resolvedProductName().lowercase().contains(q) ||
-                            it.record.storeName.lowercase().contains(q)
+                            it.record.storeName.lowercase().contains(q) ||
+                            it.record.barcodeEan.orEmpty().contains(q)
                     }
                 }
                 val groupedByProduct = remember(filteredRecords) {
                     filteredRecords
-                        .groupBy { it.resolvedProductName().trim().lowercase() }
+                        .groupBy { recWithProd ->
+                            val ean = recWithProd.record.barcodeEan?.trim()
+                            if (!ean.isNullOrBlank()) {
+                                "ean:$ean"
+                            } else {
+                                "name:${recWithProd.resolvedProductName().trim().lowercase()}"
+                            }
+                        }
                         .entries
                         .sortedByDescending { entry -> entry.value.maxOfOrNull { it.record.recordedAtMillis } ?: 0L }
                 }
@@ -1579,9 +1587,13 @@ fun OcrPricesAndReceiptsScreen(
                                             val hDate = hr.recordedDateText.ifBlank {
                                                 ReceiptDateUtils.formatEpochMillis(hr.recordedAtMillis)
                                             }
-                                            val promoText = if (hr.promoMinQty != null && hr.promoBundlePriceClp != null) {
-                                                " (${hr.promoMinQty}x${formatClp(hr.promoBundlePriceClp)})"
-                                            } else ""
+                                            val promoText = when {
+                                                hr.promoMinQty != null && hr.promoBundlePriceClp != null ->
+                                                    " (Oferta ${hr.promoMinQty}x${formatClp(hr.promoBundlePriceClp)}, suelto ${formatClp(hr.capturedPriceClp)})"
+                                                hr.isOffer && hr.normalPriceClp != null && hr.normalPriceClp > hr.capturedPriceClp ->
+                                                    " (Oferta · normal ${formatClp(hr.normalPriceClp)})"
+                                                else -> ""
+                                            }
                                             Text(
                                                 text = "• $hDate · ${hr.storeName}: ${formatClp(hr.capturedPriceClp)}$promoText",
                                                 style = MaterialTheme.typography.bodySmall
@@ -1637,15 +1649,73 @@ fun OcrPricesAndReceiptsScreen(
                                     )
                                 )
                             }
+
+                            // Registrar automáticamente cada producto y su oferta en el Historial de Precios
+                            val cleanStore = store.ifBlank { "Lider" }
+                            val historyDateText = normalizedDate.ifBlank { ReceiptDateUtils.todayDdMmYyyy() }
+                            val historyEpochBase = if (dateMillis > 0L) dateMillis else now
+                            val seenPriceKeys = mutableSetOf<String>()
+                            var recordedPriceCount = 0
+                            items.forEachIndexed { idx, it ->
+                                val cleanName = it.description.trim()
+                                if (cleanName.isBlank() || it.visibilityMode != VisibilityMode.PUBLIC) return@forEachIndexed
+                                val spec = PriceCalculationUtils.derivePriceHistoryFromReceiptItem(
+                                    quantity = it.quantity,
+                                    unitPriceClp = it.unitPriceClp,
+                                    discountClp = it.discountClp,
+                                    discountLabel = it.discountLabel
+                                ) ?: return@forEachIndexed
+
+                                val dedupeKey = "${it.barcodeEan ?: cleanName.lowercase()}|${spec.capturedPriceClp}|${spec.normalPriceClp}|${spec.promoMinQty}|${spec.promoBundlePriceClp}"
+                                if (!seenPriceKeys.add(dedupeKey)) return@forEachIndexed
+
+                                val prodId = dao.upsertProduct(
+                                    ProductEntity(
+                                        name = cleanName,
+                                        barcodeEan = it.barcodeEan,
+                                        lastKnownPrice = spec.capturedPriceClp,
+                                        regularPrice = spec.normalPriceClp ?: spec.capturedPriceClp,
+                                        isOnOffer = spec.isOffer,
+                                        offerValidityText = if (spec.isOffer) "Boleta $historyDateText" else null,
+                                        syncStatus = SyncState.PENDING_UPLOAD
+                                    )
+                                )
+                                dao.insertPriceRecord(
+                                    PriceRecordEntity(
+                                        recordId = now + 10_000L + idx,
+                                        homeId = activeHomeId,
+                                        productId = prodId,
+                                        productName = cleanName,
+                                        barcodeEan = it.barcodeEan,
+                                        storeName = cleanStore,
+                                        capturedPriceClp = spec.capturedPriceClp,
+                                        normalPriceClp = spec.normalPriceClp,
+                                        promoMinQty = spec.promoMinQty,
+                                        promoBundlePriceClp = spec.promoBundlePriceClp,
+                                        savingsClp = spec.savingsClp,
+                                        isOffer = spec.isOffer,
+                                        offerValidityText = if (spec.isOffer) "Boleta $historyDateText" else null,
+                                        capturedByUserId = activeUserId,
+                                        recordedDateText = historyDateText,
+                                        recordedAtMillis = historyEpochBase + idx,
+                                        syncStatus = SyncState.PENDING_UPLOAD
+                                    )
+                                )
+                                recordedPriceCount++
+                            }
+
                             val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
                             if (syncRes.exceptionOrNull() is AuthRequiredException) {
                                 withContext(Dispatchers.Main) {
                                     onAuthRequired()
-                                    onShowMessage(syncRes.exceptionOrNull()?.message ?: "Boleta PDF guardada localmente; inicia sesión con tu PIN para subir.")
+                                    onShowMessage(
+                                        syncRes.exceptionOrNull()?.message
+                                            ?: "Boleta PDF y $recordedPriceCount precios guardados localmente; inicia sesión con tu PIN para subir."
+                                    )
                                 }
                             } else {
                                 onShowMessage(
-                                    syncRes.getOrElse { "Boleta PDF guardada localmente (${items.size} ítems)." }
+                                    syncRes.getOrElse { "Boleta PDF y $recordedPriceCount precios guardados localmente (${items.size} ítems)." }
                                 )
                             }
                         }

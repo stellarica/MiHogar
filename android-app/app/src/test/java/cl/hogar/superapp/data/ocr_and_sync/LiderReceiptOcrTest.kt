@@ -346,4 +346,60 @@ class LiderReceiptOcrTest {
         assertEquals("0", formatStockQuantity(0.0))
         assertEquals("0", formatStockQuantity(-2.0))
     }
+
+    @Test
+    fun derivesRegularRebateAndMultiBuyPriceHistoryFromParsedReceiptItems() {
+        val raw = """
+            Bol. Electronica: 001311396678
+            Fecha: 19/11/2026
+            CODIGO: 7802910007345
+            8X75C YOG PROTEIN ARANDA$ 6.000
+            CODIGO: 7802900001407
+            4X690 YOG PROT FRUTILLA$ 2.760
+            RF Lleve N x $ -370
+            7802410004936 PALTA CILA $ 2.690
+            RF Precio Antes Ahora -700
+            TOTAL $ 10.380
+        """.trimIndent()
+
+        val parsed = LiderReceiptOcrParser.parse(raw)
+        assertEquals(3, parsed.items.size)
+
+        val regular = PriceCalculationUtils.derivePriceHistoryFromReceiptItem(
+            parsed.items[0].quantity,
+            parsed.items[0].unitPriceClp,
+            parsed.items[0].discountClp,
+            parsed.items[0].discountLabel
+        )!!
+        assertEquals(750, regular.capturedPriceClp)
+        assertNull(regular.normalPriceClp)
+        assertNull(regular.promoMinQty)
+        assertFalse(regular.isOffer)
+
+        val multiBuy = PriceCalculationUtils.derivePriceHistoryFromReceiptItem(
+            parsed.items[1].quantity,
+            parsed.items[1].unitPriceClp,
+            parsed.items[1].discountClp,
+            parsed.items[1].discountLabel
+        )!!
+        assertEquals(690, multiBuy.capturedPriceClp)
+        assertEquals(690, multiBuy.normalPriceClp)
+        assertEquals(4, multiBuy.promoMinQty)
+        assertEquals(2390, multiBuy.promoBundlePriceClp)
+        assertEquals(370, multiBuy.savingsClp)
+        assertTrue(multiBuy.isOffer)
+
+        val unitRebate = PriceCalculationUtils.derivePriceHistoryFromReceiptItem(
+            parsed.items[2].quantity,
+            parsed.items[2].unitPriceClp,
+            parsed.items[2].discountClp,
+            parsed.items[2].discountLabel
+        )!!
+        assertEquals(1990, unitRebate.capturedPriceClp)
+        assertEquals(2690, unitRebate.normalPriceClp)
+        assertNull(unitRebate.promoMinQty)
+        assertNull(unitRebate.promoBundlePriceClp)
+        assertEquals(700, unitRebate.savingsClp)
+        assertTrue(unitRebate.isOffer)
+    }
 }

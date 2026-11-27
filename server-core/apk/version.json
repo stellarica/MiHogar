@@ -1,6 +1,6 @@
 {
-  "versionCode": 12,
-  "versionName": "4.3.2",
-  "changelog": "Agregar, editar, ajustar (+/-) y eliminar stock en la app",
-  "apkPath": "/api/v1/app/latest.apk?v=4.3.2-12"
+  "versionCode": 13,
+  "versionName": "4.3.3",
+  "changelog": "Precios y ofertas de boletas PDF se guardan en Historial de Precios",
+  "apkPath": "/api/v1/app/latest.apk?v=4.3.3-13"
 }

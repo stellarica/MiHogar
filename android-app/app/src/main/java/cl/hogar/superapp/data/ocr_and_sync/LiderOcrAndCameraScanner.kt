@@ -727,7 +727,84 @@ object LiderReceiptOcrParser {
 // 2. PARSER CALIBRADO PARA FOTOS DE PRECIOS EN GÓNDOLA (4 FORMATOS LIDER)
 // =========================================================================
 
+data class ReceiptItemPriceHistorySpec(
+    val capturedPriceClp: Int,
+    val normalPriceClp: Int?,
+    val promoMinQty: Int?,
+    val promoBundlePriceClp: Int?,
+    val savingsClp: Int,
+    val isOffer: Boolean
+)
+
 object PriceCalculationUtils {
+    private val multiBuyLabelRegex = Regex("""\b\d+\s*[X*]\s*\$?""")
+
+    fun derivePriceHistoryFromReceiptItem(
+        quantity: Int,
+        unitPriceClp: Int,
+        discountClp: Int,
+        discountLabel: String? = null
+    ): ReceiptItemPriceHistorySpec? {
+        val qty = quantity.coerceAtLeast(1)
+        val grossUnit = unitPriceClp
+        val disc = discountClp.coerceAtLeast(0)
+        if (grossUnit <= 0) return null
+        if (disc == 0) {
+            return ReceiptItemPriceHistorySpec(
+                capturedPriceClp = grossUnit,
+                normalPriceClp = null,
+                promoMinQty = null,
+                promoBundlePriceClp = null,
+                savingsClp = 0,
+                isOffer = false
+            )
+        }
+
+        val netTotal = (qty * grossUnit - disc).coerceAtLeast(1)
+        val labelUpper = discountLabel?.uppercase().orEmpty()
+        val hasMultiBuyLabel = labelUpper.contains("LLEVE") ||
+            labelUpper.contains("N X") ||
+            labelUpper.contains("NX") ||
+            multiBuyLabelRegex.containsMatchIn(labelUpper)
+        val isDirectRebateLabel = labelUpper.contains("ANTES") ||
+            labelUpper.contains("AHORA") ||
+            labelUpper.contains("REBAJA")
+        val isMultiBuyOffer = qty > 1 && (hasMultiBuyLabel || (!isDirectRebateLabel && disc % qty != 0))
+
+        if (isMultiBuyOffer) {
+            return ReceiptItemPriceHistorySpec(
+                capturedPriceClp = grossUnit,
+                normalPriceClp = grossUnit,
+                promoMinQty = qty,
+                promoBundlePriceClp = netTotal,
+                savingsClp = (qty * grossUnit - netTotal).coerceAtLeast(0),
+                isOffer = true
+            )
+        }
+
+        val unitDiscount = disc / qty
+        val saleUnit = (grossUnit - unitDiscount).coerceAtLeast(1)
+        return if (saleUnit < grossUnit) {
+            ReceiptItemPriceHistorySpec(
+                capturedPriceClp = saleUnit,
+                normalPriceClp = grossUnit,
+                promoMinQty = null,
+                promoBundlePriceClp = null,
+                savingsClp = grossUnit - saleUnit,
+                isOffer = true
+            )
+        } else {
+            ReceiptItemPriceHistorySpec(
+                capturedPriceClp = grossUnit,
+                normalPriceClp = grossUnit,
+                promoMinQty = qty.takeIf { it > 1 },
+                promoBundlePriceClp = netTotal.takeIf { qty > 1 },
+                savingsClp = (qty * grossUnit - netTotal).coerceAtLeast(0),
+                isOffer = true
+            )
+        }
+    }
+
     fun calculateLineTotalClp(
         quantity: Int,
         unitPriceClp: Int,

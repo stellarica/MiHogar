@@ -610,10 +610,14 @@ interface HogarDao {
     @Transaction
     suspend fun upsertProduct(product: ProductEntity): Long {
         if (product.productId == 0L) {
-            val existing = findProductByName(product.name)
+            val existingByEan = product.barcodeEan?.takeIf { it.isNotBlank() }?.let { findProductByEan(it) }
+            val existing = existingByEan ?: findProductByName(product.name)
             if (existing != null) {
                 val updated = existing.copy(
+                    barcodeEan = product.barcodeEan?.takeIf { it.isNotBlank() } ?: existing.barcodeEan,
                     lastKnownPrice = if (product.lastKnownPrice > 0) product.lastKnownPrice else existing.lastKnownPrice,
+                    regularPrice = if (product.regularPrice > 0) product.regularPrice else existing.regularPrice,
+                    isOnOffer = product.isOnOffer,
                     syncStatus = product.syncStatus
                 )
                 updateProductRow(updated)

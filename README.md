@@ -12,7 +12,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
   - **Cámara en vivo** (`FixedLiveCameraScanner`) con solicitud de permiso en tiempo de ejecución y modo `COMPATIBLE` para evitar pantalla negra.
   - **Lista de Compras en Vivo y Calculadora (`🛒 Lista`)**: agrega productos manuales o escaneados desde góndola, calcula totales con ofertas condicionales (`X por $Y`, o `$Z` unitario) y guarda cada precio escaneado automáticamente en el historial.
   - **Historial de Precios por Producto con Fechas (`🏷️ Precios`)**: captura minimizable y listado agrupado por nombre de producto con historial cronológico de fechas y tiendas.
-  - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` en alta resolución, enderezado automático de páginas inclinadas y editor completo totalmente desplazable y minimizable.
+  - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` en alta resolución, enderezado automático de páginas inclinadas, editor completo (incluido descuento por línea) y **registro automático de precios y ofertas (`RF Lleve N x $`, `RF Precio Antes Ahora`) en el historial de precios** al guardar.
   - Parsers calibrados para flejes de góndola (incluyendo promos `4x$2.390 + P. unitario`) y boletas de Lider Chile (`LiderShelfTagOcrParser`, `LiderReceiptOcrParser`).
 - **Hogar 3D y Stock (Creación y Edición In-App)**:
   - Pestaña completamente **desplazable verticalmente** y **minimizable** (`Minimizar 3D` / `Mostrar 3D`) para priorizar la lista de stock visible.
@@ -50,7 +50,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.2 / versionCode 12)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.3 / versionCode 13)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA
