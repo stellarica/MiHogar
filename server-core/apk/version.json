@@ -1,6 +1,6 @@
 {
-  "versionCode": 10,
-  "versionName": "4.3.0",
-  "changelog": "Lista+Calc, ofertas Xx$Y, historial, solicitudes y notif 1h",
-  "apkPath": "/api/v1/app/latest.apk?v=4.3.0-10"
+  "versionCode": 11,
+  "versionName": "4.3.1",
+  "changelog": "Seguridad API: tokens 256-bit, login Admin y bloqueo anti-bots",
+  "apkPath": "/api/v1/app/latest.apk?v=4.3.1-11"
 }

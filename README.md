@@ -19,14 +19,21 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
   - Visor 3D interactivo (`SafeClickableApartment3DCanvas`): rota con gestos y toca cualquier **cuadro amarillo** (mueble/almacenamiento) para ver sus compartimentos y los productos guardados en su interior.
   - Seeder idempotente (`MiDepartamento3DSeeder`) con 8 habitaciones/sectores y 29 ubicaciones reales.
 - **Solicitudes de Compra Multi-Usuario**: solicitudes con **múltiples productos**, editables mientras estén pendientes, alcance simple (`Para todos` o `Solo yo`), botón **`Marcar Comprado`**, caducidad automática a los **7 días** de compradas y notificación al solicitante al cumplirse.
-- **Sesión Persistente, Notificaciones y OTA Horaria**:
+- **Sesión Persistente, Auth Bearer 256-bit, Notificaciones y OTA Horaria**:
   - `AppSessionPrefs` recuerda la URL del servidor, usuario autenticado (`userId`, `apiToken`) y hogar activo al cerrar la app.
+  - Autenticación estricta mediante `Authorization: Bearer <tok_256bits>` y hash de PIN **PBKDF2-HMAC-SHA256** (120.000 iteraciones con salt); los tokens heredados/débiles se rotan automáticamente y la app abre el diálogo de login con PIN ante `HTTP 401`.
   - `FullBiDirectionalSyncManager` sincroniza bidireccionalmente sectores 3D, almacenamientos, inventario, precios históricos con fechas, boletas y solicitudes.
   - `HourlyUpdateAndSyncJobService` + chequeo horario en segundo plano notifican cuando hay una nueva versión APK disponible o cuando alguien compra una solicitud tuya (`SelfHostedApkUpdater` vía `FileProvider`).
 
 ### 2. Servidor Independiente y Admin Dashboard (`server-core/`)
-- **Backend Kotlin JVM** (`HogarCoreServer.kt`): API REST sin dependencias pesadas usando `com.sun.net.httpserver.HttpServer` y persistencia atómica en `server-core/hogar_core_data.json`.
-- **Dashboard Web 3D** (`GET /admin` -> `AdminDashboard.html`):
+- **Backend Kotlin JVM** (`HogarCoreServer.kt`): API REST sin dependencias pesadas usando `com.sun.net.httpserver.HttpServer`, pool de 8 hilos, límite de carga de `5 MB` y persistencia atómica en `server-core/hogar_core_data.json`.
+- **Seguridad para Exposición Pública (Cloudflare Tunnel / HTTPS)**:
+  - Autenticación estricta solo por Bearer token de 256 bits (`tok_...`) en tiempo constante (sin fallback de cabecera `X-User-Id`).
+  - Todas las rutas `/api/v1/admin/*` exigen token de usuario con `isAdmin = true` (`401`/`403`) y redactan `pinHash` y `apiToken` como `[REDACTED]` en las respuestas JSON de `/api/v1/admin/state`.
+  - `POST /api/v1/auth/set-pin` bloquea con `403` cualquier intento de sobrescribir un PIN ya activo sin reseteo previo del administrador.
+  - Protección anti-fuerza bruta en `/api/v1/auth/login` y `/api/v1/auth/set-pin` usando `CF-Connecting-IP` (cuando entra por proxy local como `cloudflared`): máximo 5 intentos fallidos por usuario o 15 por IP en 15 minutos (`HTTP 429`).
+- **Dashboard Web 3D Protegido con Login** (`GET /admin` -> `AdminDashboard.html`):
+  - **Compuerta de Login Admin**: requiere iniciar sesión con usuario administrador (`isAdmin = true`) y PIN de 4 dígitos antes de consultar o editar datos del servidor, con soporte multi-sesión y botón `🔒 Cerrar Sesión`.
   - **Vista 3D Three.js interactiva**: haz clic en cualquier habitación o cuadro amarillo para seleccionarlo, arrástralo directamente sobre el piso 3D (`✋ Arrastrar en 3D` o `Shift + Arrastrar`), gira habitaciones completas (`🔄 Girar Habitación en 3D`, `Alt + Arrastrar`, deslizador o botones `±15° / ±90°`) o muévelas con precisión mediante el **pad direccional (`X / Y / Z`)** con paso configurable (`0.05m`, `0.1m`, `0.25m`, `0.5m`).
   - Al mover o girar una habitación/sector, todos sus almacenamientos amarillos se mueven y rotan automáticamente con ella.
   - **Gestión de Stock**: crea, edita (nombre, cantidad, ubicación, visibilidad) o elimina objetos sincronizados al instante.
@@ -42,7 +49,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.0 / versionCode 10)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.1 / versionCode 11)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA
@@ -86,8 +93,8 @@ cd server-core
 
 - Dashboard de Administración: `http://localhost:8080/admin`
 - Health check: `http://localhost:8080/api/v1/health`
-- Propiedades opcionales de arranque: `-Dhogar.port=8080` y `-Dhogar.db.file=/ruta/a/datos.json`.
-- Asegúrate de permitir el puerto TCP `8080` en el firewall local para que los teléfonos en la misma red Wi-Fi puedan sincronizar usando `http://<TU_IP_LOCAL>:8080`.
+- Propiedades opcionales de arranque: `-Dhogar.port=8080`, `-Dhogar.db.file=/ruta/a/datos.json` y `-Dhogar.require.ota.auth=true` (opcional para exigir Bearer token también en `/api/v1/app/*`).
+- Asegúrate de permitir el puerto TCP `8080` en el firewall local (o exponerlo mediante Cloudflare Tunnel `cloudflared` con HTTPS). Al exponerlo por Cloudflare Tunnel, puedes sumar una política opcional de **Cloudflare Access** sobre `/admin` como capa adicional de seguridad.
 
 ### 2. Compilar e Instalar la App Android (`MiHogar`)
 Requiere **Android SDK 35** y **JDK 21** (con `android-app/local.properties` apuntando a `sdk.dir`).
@@ -115,15 +122,16 @@ cd android-app
 | Método | Ruta | Descripción |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/health` | Estado del servicio |
-| `GET` | `/admin` | Sirve `AdminDashboard.html` |
-| `GET` | `/api/v1/auth/users` | Lista pública de usuarios (`username`, `displayName`, `mustSetPin`) |
-| `POST` | `/api/v1/auth/login` | Login con PIN o respuesta `MUST_SET_PIN` en primer ingreso |
-| `POST` | `/api/v1/auth/set-pin` | Configura PIN de 4 dígitos (SHA-256) y entrega `apiToken` |
-| `GET` / `PUT` | `/api/v1/admin/state` | Lee o reemplaza el estado completo del servidor |
-| `POST` / `PUT` / `DELETE` | `/api/v1/admin/users` | Administración de usuarios y reseteo de PIN |
-| `GET` | `/api/v1/homes` | Lista los hogares permitidos para el usuario autenticado |
-| `GET` | `/api/v1/homes/{homeId}/model3d` | Modelo 3D e inventario filtrado por privacidad |
-| `POST` | `/api/v1/homes/{homeId}/sync` | Sincronización bidireccional completa del hogar |
+| `GET` | `/admin` | Sirve `AdminDashboard.html` (requiere login admin para API) |
+| `GET` | `/api/v1/auth/users` | Lista pública de usuarios (`username`, `displayName`, `mustSetPin`) con rate limit |
+| `POST` | `/api/v1/auth/login` | Login con PIN (PBKDF2) o respuesta `MUST_SET_PIN` + bloqueo anti-fuerza bruta (`429`) |
+| `POST` | `/api/v1/auth/set-pin` | Configura PIN de 4 dígitos solo si `mustSetPin = true` (`403` si ya existe) |
+| `GET` / `POST` | `/api/v1/auth/me` · `/auth/logout` | Verifica sesión actual o revoca el token Bearer activo |
+| `GET` / `PUT` | `/api/v1/admin/state` | Lee (con secretos `[REDACTED]`) o actualiza estado (requiere `Bearer` admin) |
+| `POST` / `PUT` / `DELETE` | `/api/v1/admin/users` | Administración de usuarios y reseteo de PIN (requiere `Bearer` admin) |
+| `GET` | `/api/v1/homes` | Lista los hogares permitidos para el usuario autenticado (`Bearer` obligatorio) |
+| `GET` | `/api/v1/homes/{homeId}/model3d` | Modelo 3D e inventario filtrado por privacidad (`Bearer` obligatorio) |
+| `POST` | `/api/v1/homes/{homeId}/sync` | Sincronización bidireccional completa del hogar (`Bearer` obligatorio) |
 | `GET` | `/api/v1/app/version` | Versión más reciente disponible para OTA |
 | `GET` | `/api/v1/app/latest.apk` | Descarga del archivo APK para actualización OTA |
 

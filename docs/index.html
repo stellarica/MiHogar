@@ -31,7 +31,7 @@
         <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center text-sky-400 font-extrabold text-sm shrink-0">MH</div>
         <div class="truncate">
           <span class="font-bold text-white text-sm md:text-base">MiHogar &amp; HogarCoreServer</span>
-          <span class="hidden sm:inline-block ml-2 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v4.3.0 Docs</span>
+          <span class="hidden sm:inline-block ml-2 text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-semibold">v4.3.1 Docs</span>
         </div>
       </div>
 
@@ -282,13 +282,16 @@ curl -X POST -H "Content-Type: application/json" \
           <div class="p-3.5 space-y-2">
             <div class="relative">
               <button type="button" data-copy="curl -X POST -H &quot;Content-Type: application/json&quot; -d '{&quot;username&quot;:&quot;camila&quot;,&quot;displayName&quot;:&quot;Camila&quot;,&quot;homeRoles&quot;:{&quot;depto_principal&quot;:&quot;MEMBER&quot;}}' http://192.168.1.50:8080/api/v1/admin/users" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
-<pre class="p-3 rounded-lg bg-slate-950 text-xs text-amber-300 overflow-x-auto">// Crear usuario (obliga PIN de 4 dígitos en primer login)
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-amber-300 overflow-x-auto">// Crear usuario (obliga PIN de 4 dígitos en primer login; requiere Bearer token de administrador)
 curl -X POST -H "Content-Type: application/json" \
+  -H "Authorization: Bearer tok_..." \
   -d '{"username":"camila","displayName":"Camila","homeRoles":{"depto_principal":"MEMBER"}}' \
   http://192.168.1.50:8080/api/v1/admin/users
 
-// Leer o sobrescribir todos los datos del servidor (modelo 3D, stock, boletas, precios)
-GET /api/v1/admin/state   |   PUT /api/v1/admin/state</pre>
+// Leer (secretos [REDACTED]) o actualizar estado del servidor (requiere Bearer admin)
+GET /api/v1/admin/state   |   PUT /api/v1/admin/state   (Authorization: Bearer tok_...)
+// Verificar o cerrar sesión:
+GET /api/v1/auth/me       |   POST /api/v1/auth/logout</pre>
             </div>
           </div>
         </div>
@@ -305,11 +308,11 @@ GET /api/v1/admin/state   |   PUT /api/v1/admin/state</pre>
           </div>
           <div class="p-3.5 space-y-2">
             <div class="relative">
-              <button type="button" data-copy="curl -H &quot;Authorization: Bearer token-admin-local&quot; http://192.168.1.50:8080/api/v1/homes/depto_principal/model3d" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
-<pre class="p-3 rounded-lg bg-slate-950 text-xs text-emerald-300 overflow-x-auto">GET  /api/v1/health                        (Estado del servidor)
-GET  /api/v1/homes                         (Lista hogares permitidos para el usuario)
-GET  /api/v1/homes/{homeId}/model3d        (Modelo 3D + objetos filtrados por privacidad)
-POST /api/v1/homes/{homeId}/sync           (Sincronización bidireccional completa: 3D, stock, boletas, solicitudes)
+              <button type="button" data-copy="curl -H &quot;Authorization: Bearer tok_...&quot; http://192.168.1.50:8080/api/v1/homes/depto_principal/model3d" class="copy-btn absolute top-2 right-2 px-2 py-1 text-[10px] font-semibold rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700">Copiar</button>
+<pre class="p-3 rounded-lg bg-slate-950 text-xs text-emerald-300 overflow-x-auto">GET  /api/v1/health                        (Estado del servidor y authRequired)
+GET  /api/v1/homes                         (Lista hogares permitidos — requiere Bearer token)
+GET  /api/v1/homes/{homeId}/model3d        (Modelo 3D + objetos filtrados por privacidad — Bearer)
+POST /api/v1/homes/{homeId}/sync           (Sincronización bidireccional completa — Bearer)
 GET  /api/v1/app/version                   (Consulta última versión APK disponible para OTA)
 GET  /api/v1/app/latest.apk                (Descarga directa del APK desde server-core/apk/)</pre>
             </div>

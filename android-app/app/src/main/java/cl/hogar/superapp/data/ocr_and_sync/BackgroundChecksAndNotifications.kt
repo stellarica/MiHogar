@@ -157,21 +157,23 @@ class HourlyUpdateAndSyncJobService : JobService() {
                 val installedCode = PackageInfoCompat.getLongVersionCode(pInfo).toInt()
 
                 val updater = SelfHostedApkUpdater(ctx)
-                updater.checkForUpdate(session.serverBaseUrl, installedCode)
+                updater.checkForUpdate(session.serverBaseUrl, installedCode, session.apiToken)
                     .onSuccess { info ->
                         if (info != null) {
                             HogarNotificationHelper.notifyUpdateAvailable(ctx, info)
                         }
                     }
 
-                val dao = AppDatabase.getInstance(ctx).hogarDao()
-                val syncManager = FullBiDirectionalSyncManager(dao, ctx)
-                syncManager.syncFullHome(
-                    serverBaseUrl = session.serverBaseUrl,
-                    homeId = session.selectedHomeId,
-                    userId = session.userId,
-                    apiToken = session.apiToken
-                )
+                if (session.apiToken.isNotBlank()) {
+                    val dao = AppDatabase.getInstance(ctx).hogarDao()
+                    val syncManager = FullBiDirectionalSyncManager(dao, ctx)
+                    syncManager.syncFullHome(
+                        serverBaseUrl = session.serverBaseUrl,
+                        homeId = session.selectedHomeId,
+                        userId = session.userId,
+                        apiToken = session.apiToken
+                    )
+                }
             } catch (e: Exception) {
                 Log.w("HourlyUpdateJob", "Error en chequeo horario: ${e.message}")
             } finally {

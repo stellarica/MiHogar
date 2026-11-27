@@ -8,6 +8,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,12 +38,13 @@ data class ClientSetPinRequest(
 
 @Serializable
 data class ClientAuthResponse(
-    val status: String, // "OK", "MUST_SET_PIN", "INVALID_CREDENTIALS"
+    val status: String, // "OK", "MUST_SET_PIN", "INVALID_CREDENTIALS", "RATE_LIMITED"
     val userId: String? = null,
     val username: String? = null,
     val displayName: String? = null,
     val apiToken: String? = null,
-    val message: String = ""
+    val message: String = "",
+    val isAdmin: Boolean = false
 )
 
 /**
@@ -59,15 +62,25 @@ class ServerAuthClient(private val dao: HogarDao) {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
+    private fun extractErrorMessage(raw: String, fallback: String): String {
+        return runCatching {
+            val obj = json.parseToJsonElement(raw).jsonObject
+            obj["error"]?.jsonPrimitive?.content
+                ?: obj["message"]?.jsonPrimitive?.content
+                ?: fallback
+        }.getOrDefault(fallback)
+    }
+
     suspend fun fetchServerUsers(manualServerUrl: String): Result<List<ServerPublicUser>> = withContext(Dispatchers.IO) {
         val baseUrl = manualServerUrl.trim().removeSuffix("/")
         try {
             val req = Request.Builder().url("$baseUrl/api/v1/auth/users").get().build()
             httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string() ?: "[]"
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(RuntimeException("Error HTTP ${resp.code} al listar usuarios."))
+                    return@withContext Result.failure(RuntimeException(extractErrorMessage(raw, "Error HTTP ${resp.code} al listar usuarios.")))
                 }
-                val users = json.decodeFromString<List<ServerPublicUser>>(resp.body?.string() ?: "[]")
+                val users = json.decodeFromString<List<ServerPublicUser>>(raw)
                 Result.success(users)
             }
         } catch (e: Exception) {
@@ -87,8 +100,12 @@ class ServerAuthClient(private val dao: HogarDao) {
             val req = Request.Builder().url("$baseUrl/api/v1/auth/login").post(body).build()
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string() ?: "{}"
-                val parsed = json.decodeFromString<ClientAuthResponse>(raw)
-                Result.success(parsed)
+                val parsed = runCatching { json.decodeFromString<ClientAuthResponse>(raw) }.getOrNull()
+                if (parsed != null) {
+                    Result.success(parsed)
+                } else {
+                    Result.failure(RuntimeException(extractErrorMessage(raw, "Error HTTP ${resp.code} en login.")))
+                }
             }
         } catch (e: Exception) {
             Result.failure(RuntimeException("Error de red en login: ${e.localizedMessage}"))
@@ -108,7 +125,7 @@ class ServerAuthClient(private val dao: HogarDao) {
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string() ?: "{}"
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(RuntimeException("Error al guardar PIN: $raw"))
+                    return@withContext Result.failure(RuntimeException(extractErrorMessage(raw, "Error al guardar PIN (HTTP ${resp.code}).")))
                 }
                 val parsed = json.decodeFromString<ClientAuthResponse>(raw)
                 Result.success(parsed)
@@ -124,14 +141,19 @@ class ServerAuthClient(private val dao: HogarDao) {
         apiToken: String
     ): Result<List<RemoteHomeSummary>> = withContext(Dispatchers.IO) {
         val baseUrl = manualServerUrl.trim().removeSuffix("/")
+        if (apiToken.isBlank()) {
+            return@withContext Result.failure(AuthRequiredException("Inicia sesión con tu PIN para cargar hogares."))
+        }
         try {
             val req = Request.Builder()
                 .url("$baseUrl/api/v1/homes")
                 .addHeader("Authorization", "Bearer $apiToken")
-                .addHeader("X-User-Id", userId)
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401) {
+                    return@withContext Result.failure(AuthRequiredException("Sesión expirada (HTTP 401). Ingresa tu PIN."))
+                }
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(RuntimeException("Error HTTP ${resp.code} al cargar hogares."))
                 }

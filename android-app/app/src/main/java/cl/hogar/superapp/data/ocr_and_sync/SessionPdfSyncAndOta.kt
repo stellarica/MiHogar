@@ -50,6 +50,8 @@ import kotlin.math.sin
 // 1. PERSISTENCIA DE AJUSTES AL CERRAR LA APP (URL SERVIDOR, USUARIO, HOGAR)
 // =========================================================================
 
+class AuthRequiredException(message: String) : RuntimeException(message)
+
 data class SavedSessionState(
     val serverBaseUrl: String,
     val userId: String,
@@ -62,13 +64,28 @@ data class SavedSessionState(
 class AppSessionPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("mihogar_session_prefs", Context.MODE_PRIVATE)
 
+    private fun isLegacyOrWeakToken(token: String): Boolean {
+        if (token.isBlank()) return false
+        return token == "token-admin-local" ||
+            token == "token-user-2" ||
+            token.startsWith("tok-") ||
+            token.length < 32
+    }
+
     fun load(): SavedSessionState {
+        val rawToken = prefs.getString("apiToken", "") ?: ""
+        val cleanToken = if (isLegacyOrWeakToken(rawToken)) {
+            prefs.edit().putString("apiToken", "").apply()
+            ""
+        } else {
+            rawToken
+        }
         return SavedSessionState(
             serverBaseUrl = prefs.getString("serverBaseUrl", "http://192.168.1.50:8080") ?: "http://192.168.1.50:8080",
             userId = prefs.getString("userId", "user_admin") ?: "user_admin",
             username = prefs.getString("username", "admin") ?: "admin",
             displayName = prefs.getString("displayName", "Administrador del Hogar") ?: "Administrador del Hogar",
-            apiToken = prefs.getString("apiToken", "token-admin-local") ?: "token-admin-local",
+            apiToken = cleanToken,
             selectedHomeId = prefs.getString("selectedHomeId", "depto_principal") ?: "depto_principal"
         )
     }
@@ -84,6 +101,10 @@ class AppSessionPrefs(context: Context) {
             .putString("displayName", displayName)
             .putString("apiToken", apiToken)
             .apply()
+    }
+
+    fun clearApiToken() {
+        prefs.edit().putString("apiToken", "").apply()
     }
 
     fun saveSelectedHome(homeId: String) {
@@ -346,6 +367,11 @@ class FullBiDirectionalSyncManager(
         apiToken: String
     ): Result<String> = withContext(Dispatchers.IO) {
         val baseUrl = serverBaseUrl.trim().removeSuffix("/")
+        if (apiToken.isBlank()) {
+            return@withContext Result.failure(
+                AuthRequiredException("Inicia sesión con tu PIN en 'Cambiar Usuario' para sincronizar.")
+            )
+        }
         try {
             val pendingSectors = dao.getPendingSectors(homeId).map {
                 RemoteSectorDto(
@@ -465,11 +491,16 @@ class FullBiDirectionalSyncManager(
             val request = Request.Builder()
                 .url("$baseUrl/api/v1/homes/$homeId/sync")
                 .addHeader("Authorization", "Bearer $apiToken")
-                .addHeader("X-User-Id", userId)
                 .post(payloadJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
 
             httpClient.newCall(request).execute().use { resp ->
+                if (resp.code == 401) {
+                    appContext?.let { AppSessionPrefs(it).clearApiToken() }
+                    return@withContext Result.failure(
+                        AuthRequiredException("Sesión expirada o no autenticada (HTTP 401). Ingresa tu PIN.")
+                    )
+                }
                 if (resp.code == 403) {
                     return@withContext Result.failure(RuntimeException("Acceso denegado al hogar '$homeId' para el usuario $userId."))
                 }
@@ -750,6 +781,8 @@ class FullBiDirectionalSyncManager(
                     "Sincronizado: ${remote.sectors3D.size} sectores, ${remote.inventoryObjects.size} objetos en stock, ${remote.pastReceipts.size} boletas y ${remote.purchaseRequests.size} solicitudes."
                 )
             }
+        } catch (e: AuthRequiredException) {
+            Result.failure(e)
         } catch (e: Exception) {
             Result.failure(RuntimeException("Sin conexión al servidor ($baseUrl). Tus cambios siguen guardados localmente."))
         }
@@ -775,17 +808,23 @@ class SelfHostedApkUpdater(private val context: Context) {
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    suspend fun checkForUpdate(serverBaseUrl: String, currentVersionCode: Int): Result<AppVersionInfo?> =
+    suspend fun checkForUpdate(
+        serverBaseUrl: String,
+        currentVersionCode: Int,
+        apiToken: String = ""
+    ): Result<AppVersionInfo?> =
         withContext(Dispatchers.IO) {
             val baseUrl = serverBaseUrl.trim().removeSuffix("/")
             try {
                 val url = "$baseUrl/api/v1/app/version?t=${System.currentTimeMillis()}"
-                val req = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url(url)
                     .addHeader("Cache-Control", "no-cache, no-store")
                     .get()
-                    .build()
-                httpClient.newCall(req).execute().use { resp ->
+                if (apiToken.isNotBlank()) {
+                    reqBuilder.addHeader("Authorization", "Bearer $apiToken")
+                }
+                httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext Result.success(null)
                     val info = json.decodeFromString<AppVersionInfo>(
                         resp.body?.string() ?: return@withContext Result.success(null)
@@ -805,7 +844,8 @@ class SelfHostedApkUpdater(private val context: Context) {
     suspend fun downloadAndInstallApk(
         serverBaseUrl: String,
         apkPath: String = "/api/v1/app/latest.apk",
-        expectedVersionCode: Int = 0
+        expectedVersionCode: Int = 0,
+        apiToken: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
         val baseUrl = serverBaseUrl.trim().removeSuffix("/")
         try {
@@ -829,12 +869,14 @@ class SelfHostedApkUpdater(private val context: Context) {
             val now = System.currentTimeMillis()
             val normalizedPath = if (apkPath.startsWith("/")) apkPath else "/$apkPath"
             val separator = if (normalizedPath.contains("?")) "&" else "?"
-            val req = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url("$baseUrl$normalizedPath${separator}t=$now")
                 .addHeader("Cache-Control", "no-cache, no-store")
                 .get()
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
+            if (apiToken.isNotBlank()) {
+                reqBuilder.addHeader("Authorization", "Bearer $apiToken")
+            }
+            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(RuntimeException("No se encontró APK en el servidor (HTTP ${resp.code})."))
                 }

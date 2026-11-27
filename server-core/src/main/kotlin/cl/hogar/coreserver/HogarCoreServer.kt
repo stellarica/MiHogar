@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.InetSocketAddress
@@ -13,21 +14,18 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import kotlin.math.ceil
 
 /**
  * =========================================================================
- * HOGAR CORE SERVER v4.1 (Multi-Hogar + Admin Dashboard + Lista de Usuarios Auth)
+ * HOGAR CORE SERVER v4.3.1 (Auth Estricta Bearer + PBKDF2 + Anti-Fuerza Bruta)
  * =========================================================================
- *
- * Incluye:
- * - GET  /api/v1/auth/users  -> Lista pública segura de usuarios (userId, username, displayName, mustSetPin)
- *                               para que la app Android muestre los usuarios reales del servidor.
- * - POST /api/v1/auth/login  -> Si mustSetPin=true responde MUST_SET_PIN; si ya tiene PIN lo valida.
- * - POST /api/v1/auth/set-pin-> Registra el PIN de 4 dígitos (SHA-256) y entrega apiToken.
- * - GET  /admin              -> Sirve AdminDashboard.html.
- * - GET/PUT /api/v1/admin/state & POST /api/v1/admin/users
- * - GET  /api/v1/homes, GET /api/v1/homes/{homeId}/model3d, POST /api/v1/homes/{homeId}/sync
  */
 
 @Serializable
@@ -38,7 +36,8 @@ data class ServerUser(
     val pinHash: String? = null,
     val mustSetPin: Boolean = true,
     val isAdmin: Boolean = false,
-    val apiToken: String = ""
+    val apiToken: String = "",
+    val sessionTokens: MutableList<String> = mutableListOf()
 )
 
 @Serializable
@@ -210,7 +209,8 @@ data class AuthResponse(
     val username: String? = null,
     val displayName: String? = null,
     val apiToken: String? = null,
-    val message: String = ""
+    val message: String = "",
+    val isAdmin: Boolean = false
 )
 
 @Serializable
@@ -265,42 +265,248 @@ data class ServerDatabaseState(
 @Serializable
 data class ErrorResponse(val error: String)
 
+class PayloadTooLargeException(message: String) : RuntimeException(message)
+
 data class ApiOutcome<T>(
     val statusCode: Int,
     val body: T? = null,
     val error: String? = null
 )
 
+object LoginRateLimiter {
+    private const val WINDOW_MILLIS = 15L * 60L * 1000L
+    private const val LOCKOUT_MILLIS = 15L * 60L * 1000L
+    private const val MAX_USER_FAILURES = 5
+    private const val MAX_IP_FAILURES = 15
+    private const val AUTH_LIST_WINDOW_MILLIS = 60L * 1000L
+    private const val MAX_AUTH_LIST_PER_MIN = 60
+
+    private data class FailureBucket(
+        var count: Int = 0,
+        var windowStartMillis: Long = 0L,
+        var lockedUntilMillis: Long = 0L
+    )
+
+    private data class RequestBucket(
+        var count: Int = 0,
+        var windowStartMillis: Long = 0L
+    )
+
+    private val failureBuckets = ConcurrentHashMap<String, FailureBucket>()
+    private val authListBuckets = ConcurrentHashMap<String, RequestBucket>()
+
+    @Synchronized
+    fun checkLocked(username: String, clientIp: String, now: Long = System.currentTimeMillis()): Long? {
+        val cleanUser = username.trim().lowercase()
+        val keys = listOfNotNull(
+            cleanUser.takeIf { it.isNotBlank() }?.let { "user:$it" },
+            clientIp.takeIf { it.isNotBlank() }?.let { "ip:$it" }
+        )
+        var maxRemaining = 0L
+        for (key in keys) {
+            val b = failureBuckets[key] ?: continue
+            if (b.lockedUntilMillis > now) {
+                maxRemaining = maxOf(maxRemaining, b.lockedUntilMillis - now)
+            } else if (b.lockedUntilMillis in 1..now) {
+                failureBuckets.remove(key)
+            }
+        }
+        return if (maxRemaining > 0L) maxRemaining else null
+    }
+
+    @Synchronized
+    fun recordFailure(username: String?, clientIp: String, now: Long = System.currentTimeMillis()): Long? {
+        val cleanUser = username?.trim()?.lowercase().orEmpty()
+        var lockedMillis: Long? = null
+        if (cleanUser.isNotBlank()) {
+            val rem = bumpFailure("user:$cleanUser", MAX_USER_FAILURES, now)
+            if (rem != null) lockedMillis = maxOf(lockedMillis ?: 0L, rem)
+        }
+        if (clientIp.isNotBlank()) {
+            val rem = bumpFailure("ip:$clientIp", MAX_IP_FAILURES, now)
+            if (rem != null) lockedMillis = maxOf(lockedMillis ?: 0L, rem)
+        }
+        return lockedMillis
+    }
+
+    private fun bumpFailure(key: String, maxFailures: Int, now: Long): Long? {
+        val bucket = failureBuckets.getOrPut(key) { FailureBucket(windowStartMillis = now) }
+        if (bucket.lockedUntilMillis > now) {
+            return bucket.lockedUntilMillis - now
+        }
+        if (now - bucket.windowStartMillis > WINDOW_MILLIS) {
+            bucket.count = 0
+            bucket.windowStartMillis = now
+            bucket.lockedUntilMillis = 0L
+        }
+        bucket.count += 1
+        if (bucket.count >= maxFailures) {
+            bucket.lockedUntilMillis = now + LOCKOUT_MILLIS
+            return LOCKOUT_MILLIS
+        }
+        return null
+    }
+
+    @Synchronized
+    fun clearUserFailures(username: String) {
+        val cleanUser = username.trim().lowercase()
+        if (cleanUser.isNotBlank()) {
+            failureBuckets.remove("user:$cleanUser")
+        }
+    }
+
+    @Synchronized
+    fun allowAuthListRequest(clientIp: String, now: Long = System.currentTimeMillis()): Boolean {
+        val key = "list:${clientIp.ifBlank { "unknown" }}"
+        val bucket = authListBuckets.getOrPut(key) { RequestBucket(windowStartMillis = now) }
+        if (now - bucket.windowStartMillis > AUTH_LIST_WINDOW_MILLIS) {
+            bucket.count = 0
+            bucket.windowStartMillis = now
+        }
+        bucket.count += 1
+        return bucket.count <= MAX_AUTH_LIST_PER_MIN
+    }
+}
+
+private fun resolveClientIp(exchange: HttpExchange): String {
+    val remoteAddr = exchange.remoteAddress?.address
+    val isLoopback = remoteAddr?.isLoopbackAddress == true
+    if (isLoopback) {
+        val cfIp = exchange.requestHeaders.getFirst("CF-Connecting-IP")?.trim()
+        if (!cfIp.isNullOrBlank()) return cfIp
+        val forwarded = exchange.requestHeaders.getFirst("X-Forwarded-For")
+            ?.split(",")
+            ?.firstOrNull()
+            ?.trim()
+        if (!forwarded.isNullOrBlank()) return forwarded
+    }
+    return remoteAddr?.hostAddress ?: "unknown"
+}
+
 object CoreRepository {
+    const val REDACTED_SECRET = "[REDACTED]"
+    private const val PBKDF2_PREFIX = "pbkdf2$"
+    private const val PBKDF2_ITERATIONS = 120_000
+    private const val PBKDF2_KEY_BITS = 256
+    private const val MAX_SESSION_TOKENS = 10
+
+    private val secureRandom = SecureRandom()
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
     private val dbFile = File(System.getProperty("hogar.db.file") ?: "hogar_core_data.json").absoluteFile
     val dbFilePath: String get() = dbFile.path
     var state: ServerDatabaseState = loadOrInitialize()
         private set
 
-    fun hashPin(pin: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(pin.toByteArray(StandardCharsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+    private fun hexToBytes(hex: String): ByteArray? {
+        if (hex.length % 2 != 0) return null
+        return runCatching {
+            ByteArray(hex.length / 2) { idx ->
+                hex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull()
     }
 
-    private fun generateToken(): String = "tok-${UUID.randomUUID().toString().take(12)}"
+    private fun derivePbkdf2(pin: String, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, PBKDF2_KEY_BITS)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    fun hashPin(pin: String): String {
+        val salt = ByteArray(16)
+        secureRandom.nextBytes(salt)
+        val derived = derivePbkdf2(pin, salt, PBKDF2_ITERATIONS)
+        return "$PBKDF2_PREFIX$PBKDF2_ITERATIONS$${salt.toHex()}$${derived.toHex()}"
+    }
+
+    private fun legacySha256Hex(pin: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(pin.toByteArray(StandardCharsets.UTF_8))
+        return digest.toHex()
+    }
+
+    fun constantTimeEquals(a: String, b: String): Boolean =
+        MessageDigest.isEqual(a.toByteArray(StandardCharsets.UTF_8), b.toByteArray(StandardCharsets.UTF_8))
+
+    /**
+     * Verifica el PIN contra hashes PBKDF2 modernos o SHA-256 heredados.
+     * Retorna Pair(coincide, requiereUpgradeAPbkdf2).
+     */
+    private fun verifyPin(pin: String, storedHash: String?): Pair<Boolean, Boolean> {
+        if (storedHash.isNullOrBlank()) return false to false
+        if (storedHash.startsWith(PBKDF2_PREFIX)) {
+            val parts = storedHash.split('$')
+            if (parts.size != 4) return false to false
+            val iterations = parts[1].toIntOrNull() ?: return false to false
+            if (iterations < 10_000 || iterations > 1_000_000) return false to false
+            val salt = hexToBytes(parts[2]) ?: return false to false
+            val expected = hexToBytes(parts[3]) ?: return false to false
+            val actual = derivePbkdf2(pin, salt, iterations)
+            return MessageDigest.isEqual(actual, expected) to false
+        }
+        val legacyMatch = constantTimeEquals(legacySha256Hex(pin), storedHash)
+        return legacyMatch to legacyMatch
+    }
+
+    private fun generateToken(): String {
+        val bytes = ByteArray(32)
+        secureRandom.nextBytes(bytes)
+        return "tok_${bytes.toHex()}"
+    }
+
+    private fun isStrongToken(token: String?): Boolean {
+        if (token.isNullOrBlank()) return false
+        return token.startsWith("tok_") && token.length >= 68
+    }
+
+    private fun ServerUser.redacted(): ServerUser = copy(
+        pinHash = if (pinHash.isNullOrBlank()) null else REDACTED_SECRET,
+        apiToken = if (apiToken.isBlank()) "" else REDACTED_SECRET,
+        sessionTokens = mutableListOf()
+    )
 
     private fun normalizeUsers(target: ServerDatabaseState): Boolean {
         var changed = false
         for (i in target.users.indices) {
             val u = target.users[i]
-            val fixedToken = u.apiToken.ifBlank {
-                changed = true
-                generateToken()
-            }
-            val fixedMustSetPin = if (u.pinHash == null && !u.mustSetPin) {
-                changed = true
-                true
+            val fixedMustSetPin = u.mustSetPin || u.pinHash.isNullOrBlank()
+            if (fixedMustSetPin != u.mustSetPin) changed = true
+
+            val validSessions = u.sessionTokens.filter { isStrongToken(it) }.distinct().takeLast(MAX_SESSION_TOKENS).toMutableList()
+            if (validSessions.size != u.sessionTokens.size) changed = true
+
+            val fixedApiToken: String
+            if (fixedMustSetPin) {
+                fixedApiToken = ""
+                if (validSessions.isNotEmpty()) changed = true
+                validSessions.clear()
+                if (u.apiToken.isNotEmpty()) changed = true
             } else {
-                u.mustSetPin
+                fixedApiToken = if (isStrongToken(u.apiToken)) {
+                    u.apiToken
+                } else {
+                    changed = true
+                    validSessions.lastOrNull() ?: generateToken()
+                }
+                if (!validSessions.contains(fixedApiToken)) {
+                    validSessions.add(fixedApiToken)
+                    if (validSessions.size > MAX_SESSION_TOKENS) {
+                        validSessions.removeAt(0)
+                    }
+                    changed = true
+                }
             }
-            if (fixedToken != u.apiToken || fixedMustSetPin != u.mustSetPin) {
-                target.users[i] = u.copy(apiToken = fixedToken, mustSetPin = fixedMustSetPin)
+
+            if (fixedApiToken != u.apiToken || fixedMustSetPin != u.mustSetPin || validSessions != u.sessionTokens) {
+                target.users[i] = u.copy(
+                    mustSetPin = fixedMustSetPin,
+                    apiToken = fixedApiToken,
+                    sessionTokens = validSessions
+                )
             }
         }
         return changed
@@ -339,8 +545,8 @@ object CoreRepository {
     private fun createDefaultState(): ServerDatabaseState {
         return ServerDatabaseState(
             users = mutableListOf(
-                ServerUser("user_admin", "admin", "Administrador del Hogar", null, true, true, "token-admin-local"),
-                ServerUser("user_2", "familiar", "Integrante Familiar", null, true, false, "token-user-2")
+                ServerUser("user_admin", "admin", "Administrador del Hogar", null, true, true, ""),
+                ServerUser("user_2", "familiar", "Integrante Familiar", null, true, false, "")
             ),
             memberships = mutableListOf(
                 HomeMembership("user_admin", "depto_principal", "OWNER"),
@@ -390,13 +596,56 @@ object CoreRepository {
     }
 
     @Synchronized
-    fun getStateJson(): String = json.encodeToString(state)
+    fun getStateJson(): String {
+        val redactedState = state.copy(
+            users = state.users.map { it.redacted() }.toMutableList()
+        )
+        return json.encodeToString(redactedState)
+    }
 
     @Synchronized
     fun replaceState(newState: ServerDatabaseState): ServerDatabaseState {
-        normalizeUsers(newState)
-        state = newState
-        persist(newState)
+        val existingById = state.users.associateBy { it.userId }
+        val existingByUsername = state.users.associateBy { it.username.lowercase() }
+
+        val mergedUsers = newState.users.map { inc ->
+            val existing = existingById[inc.userId] ?: existingByUsername[inc.username.trim().lowercase()]
+            val resolvedPinHash = when {
+                inc.mustSetPin -> null
+                inc.pinHash == REDACTED_SECRET -> existing?.pinHash
+                inc.pinHash.isNullOrBlank() -> existing?.pinHash
+                else -> inc.pinHash
+            }
+            val resolvedMustSetPin = inc.mustSetPin || resolvedPinHash.isNullOrBlank()
+            val resolvedSessions = if (resolvedMustSetPin) {
+                mutableListOf()
+            } else {
+                existing?.sessionTokens?.filter { isStrongToken(it) }?.toMutableList() ?: mutableListOf()
+            }
+            val resolvedApiToken = when {
+                resolvedMustSetPin -> ""
+                inc.apiToken == REDACTED_SECRET || !isStrongToken(inc.apiToken) ->
+                    existing?.apiToken?.takeIf { isStrongToken(it) } ?: ""
+                else -> inc.apiToken
+            }
+            inc.copy(
+                username = inc.username.trim().lowercase(),
+                displayName = inc.displayName.trim(),
+                pinHash = resolvedPinHash,
+                mustSetPin = resolvedMustSetPin,
+                apiToken = resolvedApiToken,
+                sessionTokens = resolvedSessions
+            )
+        }.toMutableList()
+
+        require(mergedUsers.any { it.isAdmin }) {
+            "Debe existir al menos un usuario con permisos de administrador (isAdmin = true)."
+        }
+
+        val sanitizedState = newState.copy(users = mergedUsers)
+        normalizeUsers(sanitizedState)
+        state = sanitizedState
+        persist(sanitizedState)
         return state
     }
 
@@ -408,51 +657,122 @@ object CoreRepository {
     }
 
     @Synchronized
-    fun loginUser(username: String, pin: String?): Pair<Int, AuthResponse> {
+    fun loginUser(username: String, pin: String?, clientIp: String = "unknown"): Pair<Int, AuthResponse> {
+        LoginRateLimiter.checkLocked(username, clientIp)?.let { remainingMs ->
+            val mins = ceil(remainingMs / 60_000.0).toInt().coerceAtLeast(1)
+            return 429 to AuthResponse(
+                status = "RATE_LIMITED",
+                message = "Demasiados intentos fallidos. Intenta nuevamente en $mins min."
+            )
+        }
+
         val idx = state.users.indexOfFirst { it.username.equals(username.trim(), ignoreCase = true) }
         if (idx == -1) {
-            return 401 to AuthResponse("INVALID_CREDENTIALS", message = "Usuario no encontrado.")
+            LoginRateLimiter.recordFailure(username, clientIp)
+            return 401 to AuthResponse("INVALID_CREDENTIALS", message = "Credenciales inválidas.")
         }
         var user = state.users[idx]
-        if (user.mustSetPin || user.pinHash == null) {
+        if (user.mustSetPin || user.pinHash.isNullOrBlank()) {
             return 200 to AuthResponse(
                 status = "MUST_SET_PIN",
                 userId = user.userId,
                 username = user.username,
                 displayName = user.displayName,
-                message = "Primer inicio de sesión: debes establecer un PIN de 4 dígitos."
+                message = "Primer inicio de sesión: debes establecer un PIN de 4 dígitos.",
+                isAdmin = user.isAdmin
             )
         }
         val pinInput = pin?.trim() ?: ""
-        if (hashPin(pinInput) != user.pinHash) {
+        if (pinInput.isBlank()) {
+            return 401 to AuthResponse(
+                status = "PIN_REQUIRED",
+                userId = user.userId,
+                username = user.username,
+                displayName = user.displayName,
+                message = "Ingresa tu PIN de 4 dígitos.",
+                isAdmin = user.isAdmin
+            )
+        }
+        val (matches, shouldUpgrade) = verifyPin(pinInput, user.pinHash)
+        if (!matches) {
+            val lockedMs = LoginRateLimiter.recordFailure(user.username, clientIp)
+            if (lockedMs != null) {
+                val mins = ceil(lockedMs / 60_000.0).toInt().coerceAtLeast(1)
+                return 429 to AuthResponse(
+                    status = "RATE_LIMITED",
+                    message = "Demasiados intentos fallidos. Cuenta bloqueada temporalmente por $mins min."
+                )
+            }
             return 401 to AuthResponse("INVALID_CREDENTIALS", message = "PIN incorrecto.")
         }
-        if (user.apiToken.isBlank()) {
-            user = user.copy(apiToken = generateToken())
-            state.users[idx] = user
-            persist()
+
+        LoginRateLimiter.clearUserFailures(user.username)
+        val sessionToken = generateToken()
+        val updatedTokens = user.sessionTokens.filter { isStrongToken(it) }.toMutableList()
+        updatedTokens.add(sessionToken)
+        while (updatedTokens.size > MAX_SESSION_TOKENS) {
+            updatedTokens.removeAt(0)
         }
-        return 200 to AuthResponse("OK", user.userId, user.username, user.displayName, user.apiToken, "Sesión iniciada.")
+        user = user.copy(
+            pinHash = if (shouldUpgrade) hashPin(pinInput) else user.pinHash,
+            mustSetPin = false,
+            apiToken = sessionToken,
+            sessionTokens = updatedTokens
+        )
+        state.users[idx] = user
+        persist()
+        return 200 to AuthResponse(
+            status = "OK",
+            userId = user.userId,
+            username = user.username,
+            displayName = user.displayName,
+            apiToken = sessionToken,
+            message = "Sesión iniciada.",
+            isAdmin = user.isAdmin
+        )
     }
 
     @Synchronized
-    fun setUserPin(username: String, rawPin: String): ApiOutcome<AuthResponse> {
+    fun setUserPin(username: String, rawPin: String, clientIp: String = "unknown"): ApiOutcome<AuthResponse> {
+        LoginRateLimiter.checkLocked(username, clientIp)?.let { remainingMs ->
+            val mins = ceil(remainingMs / 60_000.0).toInt().coerceAtLeast(1)
+            return ApiOutcome(429, error = "Demasiados intentos. Espera $mins min antes de reintentar.")
+        }
         val pin = rawPin.trim()
         if (!pin.matches(Regex("""^\d{4}$"""))) {
             return ApiOutcome(400, error = "El PIN debe tener exactamente 4 dígitos numéricos.")
         }
         val idx = state.users.indexOfFirst { it.username.equals(username.trim(), ignoreCase = true) }
         if (idx == -1) {
+            LoginRateLimiter.recordFailure(username, clientIp)
             return ApiOutcome(404, error = "Usuario no encontrado.")
         }
         val current = state.users[idx]
-        val newToken = current.apiToken.ifBlank { generateToken() }
-        val updated = current.copy(pinHash = hashPin(pin), mustSetPin = false, apiToken = newToken)
+        if (!current.mustSetPin && !current.pinHash.isNullOrBlank()) {
+            LoginRateLimiter.recordFailure(current.username, clientIp)
+            return ApiOutcome(403, error = "Este usuario ya tiene un PIN activo. Solicita un reseteo al administrador.")
+        }
+        val newToken = generateToken()
+        val updated = current.copy(
+            pinHash = hashPin(pin),
+            mustSetPin = false,
+            apiToken = newToken,
+            sessionTokens = mutableListOf(newToken)
+        )
         state.users[idx] = updated
+        LoginRateLimiter.clearUserFailures(updated.username)
         persist()
         return ApiOutcome(
             200,
-            body = AuthResponse("OK", updated.userId, updated.username, updated.displayName, updated.apiToken, "PIN configurado con éxito.")
+            body = AuthResponse(
+                status = "OK",
+                userId = updated.userId,
+                username = updated.username,
+                displayName = updated.displayName,
+                apiToken = newToken,
+                message = "PIN configurado con éxito.",
+                isAdmin = updated.isAdmin
+            )
         )
     }
 
@@ -473,7 +793,8 @@ object CoreRepository {
             pinHash = null,
             mustSetPin = true,
             isAdmin = req.isAdmin,
-            apiToken = generateToken()
+            apiToken = "",
+            sessionTokens = mutableListOf()
         )
         state.users.add(newUser)
         req.homeRoles.forEach { (homeId, role) ->
@@ -482,7 +803,7 @@ object CoreRepository {
             }
         }
         persist()
-        return ApiOutcome(201, body = newUser)
+        return ApiOutcome(201, body = newUser.redacted())
     }
 
     @Synchronized
@@ -492,6 +813,9 @@ object CoreRepository {
             return ApiOutcome(404, error = "Usuario '$userId' no encontrado.")
         }
         val current = state.users[idx]
+        if (req.isAdmin == false && current.isAdmin && state.users.count { it.isAdmin } <= 1) {
+            return ApiOutcome(400, error = "No puedes quitar permisos al único administrador del servidor.")
+        }
         val newUsername = req.username?.trim()?.lowercase() ?: current.username
         val newDisplayName = req.displayName?.trim() ?: current.displayName
         if (newUsername.isBlank() || newDisplayName.isBlank()) {
@@ -500,20 +824,24 @@ object CoreRepository {
         if (state.users.any { it.userId != userId && it.username.equals(newUsername, ignoreCase = true) }) {
             return ApiOutcome(409, error = "El username '$newUsername' ya existe.")
         }
-        val newPinHash = if (req.resetPin) null else current.pinHash
+        val resetRequested = req.resetPin
+        val newPinHash = if (resetRequested) null else current.pinHash
         val newMustSetPin = when {
-            req.resetPin -> true
+            resetRequested -> true
             newPinHash == null -> true
             req.mustSetPin != null -> req.mustSetPin
             else -> current.mustSetPin
         }
+        val newSessions = if (resetRequested || newMustSetPin) mutableListOf() else current.sessionTokens
+        val newApiToken = if (resetRequested || newMustSetPin) "" else current.apiToken
         val updated = current.copy(
             username = newUsername,
             displayName = newDisplayName,
             pinHash = newPinHash,
             mustSetPin = newMustSetPin,
             isAdmin = req.isAdmin ?: current.isAdmin,
-            apiToken = current.apiToken.ifBlank { generateToken() }
+            apiToken = newApiToken,
+            sessionTokens = newSessions
         )
         state.users[idx] = updated
         if (req.homeRoles != null) {
@@ -525,7 +853,7 @@ object CoreRepository {
             }
         }
         persist()
-        return ApiOutcome(200, body = updated)
+        return ApiOutcome(200, body = updated.redacted())
     }
 
     @Synchronized
@@ -534,30 +862,92 @@ object CoreRepository {
         if (idx == -1) {
             return ApiOutcome(404, error = "Usuario '$userId' no encontrado.")
         }
-        val updated = state.users[idx].copy(pinHash = null, mustSetPin = true)
+        val updated = state.users[idx].copy(
+            pinHash = null,
+            mustSetPin = true,
+            apiToken = "",
+            sessionTokens = mutableListOf()
+        )
         state.users[idx] = updated
+        LoginRateLimiter.clearUserFailures(updated.username)
         persist()
-        return ApiOutcome(200, body = updated)
+        return ApiOutcome(200, body = updated.redacted())
     }
 
     @Synchronized
-    fun deleteUser(userId: String): Boolean {
-        val removed = state.users.removeAll { it.userId == userId }
-        if (removed) {
-            state.memberships.removeAll { it.userId == userId }
-            persist()
+    fun deleteUser(userId: String): ApiOutcome<Unit> {
+        val target = state.users.firstOrNull { it.userId == userId }
+            ?: return ApiOutcome(404, error = "Usuario '$userId' no encontrado.")
+        if (target.isAdmin && state.users.count { it.isAdmin } <= 1) {
+            return ApiOutcome(400, error = "No puedes eliminar al único administrador del servidor.")
         }
-        return removed
+        state.users.removeAll { it.userId == userId }
+        state.memberships.removeAll { it.userId == userId }
+        persist()
+        return ApiOutcome(200, body = Unit)
+    }
+
+    private fun extractBearerToken(exchange: HttpExchange): String? {
+        val authHeader = exchange.requestHeaders.getFirst("Authorization")?.trim() ?: return null
+        if (!authHeader.startsWith("Bearer ", ignoreCase = true)) return null
+        val token = authHeader.substring(7).trim()
+        return token.takeIf { it.isNotBlank() }
     }
 
     @Synchronized
-    fun authenticateUser(exchange: HttpExchange): ServerUser? {
-        val tokenHeader = exchange.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer ")?.trim()
-        val userIdHeader = exchange.requestHeaders.getFirst("X-User-Id")?.trim()
-        return state.users.firstOrNull {
-            (tokenHeader != null && it.apiToken.isNotBlank() && it.apiToken == tokenHeader) ||
-                (userIdHeader != null && (it.userId == userIdHeader || it.username == userIdHeader))
+    fun authenticateToken(rawToken: String?): ServerUser? {
+        val token = rawToken?.trim()
+        if (!isStrongToken(token)) return null
+        val nonNullToken = token!!
+        var matchedUser: ServerUser? = null
+        for (user in state.users) {
+            if (user.mustSetPin || user.pinHash.isNullOrBlank()) continue
+            var userMatch = false
+            if (isStrongToken(user.apiToken) && constantTimeEquals(user.apiToken, nonNullToken)) {
+                userMatch = true
+            }
+            for (sessToken in user.sessionTokens) {
+                if (isStrongToken(sessToken) && constantTimeEquals(sessToken, nonNullToken)) {
+                    userMatch = true
+                }
+            }
+            if (userMatch && matchedUser == null) {
+                matchedUser = user
+            }
         }
+        return matchedUser
+    }
+
+    @Synchronized
+    fun authenticateUser(exchange: HttpExchange): ServerUser? =
+        authenticateToken(extractBearerToken(exchange))
+
+    @Synchronized
+    fun authenticateAdmin(exchange: HttpExchange): ApiOutcome<ServerUser> {
+        val user = authenticateUser(exchange)
+            ?: return ApiOutcome(401, error = "No autorizado. Inicia sesión como administrador con tu PIN.")
+        if (!user.isAdmin) {
+            return ApiOutcome(403, error = "Acceso denegado: se requieren permisos de administrador.")
+        }
+        return ApiOutcome(200, body = user)
+    }
+
+    @Synchronized
+    fun logoutToken(exchange: HttpExchange): Boolean {
+        val token = extractBearerToken(exchange) ?: return false
+        var changed = false
+        for (i in state.users.indices) {
+            val u = state.users[i]
+            val remaining = u.sessionTokens.filterNot { constantTimeEquals(it, token) }.toMutableList()
+            val apiMatches = u.apiToken.isNotBlank() && constantTimeEquals(u.apiToken, token)
+            if (remaining.size != u.sessionTokens.size || apiMatches) {
+                val nextApi = if (apiMatches) (remaining.lastOrNull() ?: "") else u.apiToken
+                state.users[i] = u.copy(apiToken = nextApi, sessionTokens = remaining)
+                changed = true
+            }
+        }
+        if (changed) persist()
+        return changed
     }
 
     @Synchronized
@@ -703,12 +1093,20 @@ fun main() {
     server.createContext("/api/v1/health") { ex ->
         safeHandle(ex, json) {
             if (handleCorsPreflight(ex)) return@safeHandle
-            sendJson(ex, 200, """{"status":"OK","service":"HogarCoreServer v4.1"}""")
+            if (ex.requestMethod != "GET" && ex.requestMethod != "HEAD") {
+                sendError(ex, json, 405, "Method Not Allowed")
+                return@safeHandle
+            }
+            sendJson(ex, 200, """{"status":"OK","service":"HogarCoreServer v4.3.1","authRequired":true}""")
         }
     }
 
     server.createContext("/admin") { ex ->
         safeHandle(ex, json) {
+            if (ex.requestMethod != "GET" && ex.requestMethod != "HEAD") {
+                sendError(ex, json, 405, "Method Not Allowed")
+                return@safeHandle
+            }
             val dashboardFile = File("AdminDashboard.html").takeIf { it.exists() }
                 ?: File("server-core/AdminDashboard.html")
             if (dashboardFile.exists()) {
@@ -724,6 +1122,11 @@ fun main() {
         safeHandle(ex, json) {
             if (handleCorsPreflight(ex)) return@safeHandle
             if (ex.requestMethod != "GET") { sendError(ex, json, 405, "Method Not Allowed"); return@safeHandle }
+            val clientIp = resolveClientIp(ex)
+            if (!LoginRateLimiter.allowAuthListRequest(clientIp)) {
+                sendError(ex, json, 429, "Demasiadas solicitudes. Intenta en un minuto.")
+                return@safeHandle
+            }
             sendJson(ex, 200, json.encodeToString(CoreRepository.getPublicUsers()))
         }
     }
@@ -733,7 +1136,8 @@ fun main() {
             if (handleCorsPreflight(ex)) return@safeHandle
             if (ex.requestMethod != "POST") { sendError(ex, json, 405, "Method Not Allowed"); return@safeHandle }
             val req = json.decodeFromString<LoginRequest>(readBodyUtf8(ex))
-            val (code, response) = CoreRepository.loginUser(req.username, req.pin)
+            val clientIp = resolveClientIp(ex)
+            val (code, response) = CoreRepository.loginUser(req.username, req.pin, clientIp)
             sendJson(ex, code, json.encodeToString(response))
         }
     }
@@ -743,7 +1147,8 @@ fun main() {
             if (handleCorsPreflight(ex)) return@safeHandle
             if (ex.requestMethod != "POST") { sendError(ex, json, 405, "Method Not Allowed"); return@safeHandle }
             val req = json.decodeFromString<SetPinRequest>(readBodyUtf8(ex))
-            val outcome = CoreRepository.setUserPin(req.username, req.newPin)
+            val clientIp = resolveClientIp(ex)
+            val outcome = CoreRepository.setUserPin(req.username, req.newPin, clientIp)
             if (outcome.body != null) {
                 sendJson(ex, outcome.statusCode, json.encodeToString(outcome.body))
             } else {
@@ -752,9 +1157,46 @@ fun main() {
         }
     }
 
+    server.createContext("/api/v1/auth/me") { ex ->
+        safeHandle(ex, json) {
+            if (handleCorsPreflight(ex)) return@safeHandle
+            if (ex.requestMethod != "GET") { sendError(ex, json, 405, "Method Not Allowed"); return@safeHandle }
+            val user = CoreRepository.authenticateUser(ex)
+                ?: return@safeHandle sendError(ex, json, 401, "No autorizado.")
+            sendJson(
+                ex,
+                200,
+                json.encodeToString(
+                    AuthResponse(
+                        status = "OK",
+                        userId = user.userId,
+                        username = user.username,
+                        displayName = user.displayName,
+                        message = "Sesión válida.",
+                        isAdmin = user.isAdmin
+                    )
+                )
+            )
+        }
+    }
+
+    server.createContext("/api/v1/auth/logout") { ex ->
+        safeHandle(ex, json) {
+            if (handleCorsPreflight(ex)) return@safeHandle
+            if (ex.requestMethod != "POST") { sendError(ex, json, 405, "Method Not Allowed"); return@safeHandle }
+            CoreRepository.logoutToken(ex)
+            sendJson(ex, 200, """{"status":"LOGGED_OUT"}""")
+        }
+    }
+
     server.createContext("/api/v1/admin") { ex ->
         safeHandle(ex, json) {
             if (handleCorsPreflight(ex)) return@safeHandle
+            val adminOutcome = CoreRepository.authenticateAdmin(ex)
+            if (adminOutcome.body == null) {
+                sendError(ex, json, adminOutcome.statusCode, adminOutcome.error ?: "Acceso administrativo requerido.")
+                return@safeHandle
+            }
             val path = ex.requestURI.path.removeSuffix("/")
             val segments = path.split("/").filter { it.isNotBlank() }
             when {
@@ -792,10 +1234,11 @@ fun main() {
                 // DELETE /api/v1/admin/users/{userId}
                 segments.size == 5 && segments[2] == "admin" && segments[3] == "users" && ex.requestMethod == "DELETE" -> {
                     val userId = URLDecoder.decode(segments[4], StandardCharsets.UTF_8)
-                    if (CoreRepository.deleteUser(userId)) {
+                    val outcome = CoreRepository.deleteUser(userId)
+                    if (outcome.body != null) {
                         sendJson(ex, 200, """{"status":"DELETED"}""")
                     } else {
-                        sendError(ex, json, 404, "Usuario '$userId' no encontrado.")
+                        sendError(ex, json, outcome.statusCode, outcome.error ?: "No se pudo eliminar el usuario.")
                     }
                 }
 
@@ -855,19 +1298,37 @@ fun main() {
 
     registerOtaAppUpdateEndpoints(server)
 
-    server.executor = null
+    server.executor = Executors.newFixedThreadPool(8)
     server.start()
-    println("=== HogarCoreServer v4.1 iniciado en http://0.0.0.0:$port ===")
+    println("=== HogarCoreServer v4.3.1 iniciado en http://0.0.0.0:$port ===")
     println("Base de datos persistente: $dbPath")
-    println("Dashboard Admin: http://localhost:$port/admin")
+    println("Dashboard Admin (protegido con PIN Admin): http://localhost:$port/admin")
 }
 
-private fun readBodyUtf8(exchange: HttpExchange): String =
-    exchange.requestBody.bufferedReader(StandardCharsets.UTF_8).readText()
+private fun readBodyUtf8(exchange: HttpExchange, maxBytes: Int = 5 * 1024 * 1024): String {
+    val buffer = ByteArray(8192)
+    val out = ByteArrayOutputStream()
+    var total = 0
+    exchange.requestBody.use { input ->
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw PayloadTooLargeException("El cuerpo de la solicitud supera el límite de 5 MB.")
+            }
+            out.write(buffer, 0, read)
+        }
+    }
+    return String(out.toByteArray(), StandardCharsets.UTF_8)
+}
 
 private fun safeHandle(exchange: HttpExchange, json: Json, block: () -> Unit) {
     try {
         block()
+    } catch (e: PayloadTooLargeException) {
+        System.err.println("[HTTP] Payload demasiado grande en ${exchange.requestMethod} ${exchange.requestURI}: ${e.message}")
+        runCatching { sendError(exchange, json, 413, e.message ?: "Payload demasiado grande.") }
     } catch (e: kotlinx.serialization.SerializationException) {
         System.err.println("[HTTP] JSON inválido en ${exchange.requestMethod} ${exchange.requestURI}: ${e.message}")
         runCatching { sendError(exchange, json, 400, "JSON inválido: ${e.message}") }
@@ -885,10 +1346,20 @@ private fun sendError(exchange: HttpExchange, json: Json, statusCode: Int, messa
     sendJson(exchange, statusCode, json.encodeToString(ErrorResponse(message)))
 }
 
+private fun addSecurityHeaders(exchange: HttpExchange, isApi: Boolean) {
+    exchange.responseHeaders.set("X-Content-Type-Options", "nosniff")
+    exchange.responseHeaders.set("X-Frame-Options", "DENY")
+    exchange.responseHeaders.set("Referrer-Policy", "no-referrer")
+    if (isApi) {
+        exchange.responseHeaders.set("Cache-Control", "no-store")
+    }
+}
+
 private fun handleCorsPreflight(exchange: HttpExchange): Boolean {
     exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
     exchange.responseHeaders.add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
     exchange.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Id")
+    addSecurityHeaders(exchange, isApi = true)
     if (exchange.requestMethod.equals("OPTIONS", ignoreCase = true)) {
         exchange.sendResponseHeaders(204, -1)
         return true
@@ -898,14 +1369,16 @@ private fun handleCorsPreflight(exchange: HttpExchange): Boolean {
 
 private fun sendJson(exchange: HttpExchange, statusCode: Int, jsonBody: String) {
     val bytes = jsonBody.toByteArray(StandardCharsets.UTF_8)
-    exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+    addSecurityHeaders(exchange, isApi = true)
+    exchange.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
     exchange.sendResponseHeaders(statusCode, bytes.size.toLong())
     exchange.responseBody.use { it.write(bytes) }
 }
 
 private fun sendHtml(exchange: HttpExchange, statusCode: Int, htmlBody: String) {
     val bytes = htmlBody.toByteArray(StandardCharsets.UTF_8)
-    exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+    addSecurityHeaders(exchange, isApi = false)
+    exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
     exchange.sendResponseHeaders(statusCode, bytes.size.toLong())
     exchange.responseBody.use { it.write(bytes) }
 }

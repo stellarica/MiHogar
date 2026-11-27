@@ -6,15 +6,36 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 
 fun registerOtaAppUpdateEndpoints(server: HttpServer) {
+    val requireOtaAuth = System.getProperty("hogar.require.ota.auth")?.equals("true", ignoreCase = true) == true
+
     fun addCors(ex: HttpExchange): Boolean {
         ex.responseHeaders.add("Access-Control-Allow-Origin", "*")
         ex.responseHeaders.add("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
         ex.responseHeaders.add("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Id")
+        ex.responseHeaders.set("X-Content-Type-Options", "nosniff")
         if (ex.requestMethod.equals("OPTIONS", ignoreCase = true)) {
             ex.sendResponseHeaders(204, -1)
             return true
         }
         return false
+    }
+
+    fun checkMethodAndAuth(ex: HttpExchange): Boolean {
+        if (ex.requestMethod != "GET" && ex.requestMethod != "HEAD") {
+            val msg = """{"error":"Method Not Allowed"}""".toByteArray(StandardCharsets.UTF_8)
+            ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(405, msg.size.toLong())
+            ex.responseBody.use { it.write(msg) }
+            return false
+        }
+        if (requireOtaAuth && CoreRepository.authenticateUser(ex) == null) {
+            val msg = """{"error":"No autorizado."}""".toByteArray(StandardCharsets.UTF_8)
+            ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+            ex.sendResponseHeaders(401, msg.size.toLong())
+            ex.responseBody.use { it.write(msg) }
+            return false
+        }
+        return true
     }
 
     fun addNoCacheHeaders(ex: HttpExchange) {
@@ -27,6 +48,7 @@ fun registerOtaAppUpdateEndpoints(server: HttpServer) {
     server.createContext("/api/v1/app/version") { ex ->
         if (addCors(ex)) return@createContext
         addNoCacheHeaders(ex)
+        if (!checkMethodAndAuth(ex)) return@createContext
         val versionFile = File("apk/version.json").takeIf { it.exists() }
             ?: File("server-core/apk/version.json").takeIf { it.exists() }
         val jsonBody = if (versionFile != null) {
@@ -36,6 +58,12 @@ fun registerOtaAppUpdateEndpoints(server: HttpServer) {
         }
         val bytes = jsonBody.toByteArray(StandardCharsets.UTF_8)
         ex.responseHeaders.set("Content-Type", "application/json; charset=utf-8")
+        if (ex.requestMethod.equals("HEAD", ignoreCase = true)) {
+            ex.responseHeaders.set("Content-Length", bytes.size.toString())
+            ex.sendResponseHeaders(200, -1)
+            ex.responseBody.close()
+            return@createContext
+        }
         ex.sendResponseHeaders(200, bytes.size.toLong())
         ex.responseBody.use { it.write(bytes) }
     }
@@ -44,6 +72,7 @@ fun registerOtaAppUpdateEndpoints(server: HttpServer) {
     server.createContext("/api/v1/app/latest.apk") { ex ->
         if (addCors(ex)) return@createContext
         addNoCacheHeaders(ex)
+        if (!checkMethodAndAuth(ex)) return@createContext
         val apkFile = listOf(
             File("apk/app-debug.apk"),
             File("apk/app-release.apk"),

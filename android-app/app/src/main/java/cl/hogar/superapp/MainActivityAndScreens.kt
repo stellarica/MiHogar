@@ -111,6 +111,7 @@ import cl.hogar.superapp.data.local.UserAccountEntity
 import cl.hogar.superapp.data.local.VisibilityMode
 import cl.hogar.superapp.data.ocr_and_sync.AppSessionPrefs
 import cl.hogar.superapp.data.ocr_and_sync.AppVersionInfo
+import cl.hogar.superapp.data.ocr_and_sync.AuthRequiredException
 import cl.hogar.superapp.data.ocr_and_sync.FullBiDirectionalSyncManager
 import cl.hogar.superapp.data.ocr_and_sync.HogarNotificationHelper
 import cl.hogar.superapp.data.ocr_and_sync.HourlyUpdateAndSyncJobService
@@ -301,18 +302,38 @@ fun HogarSuperAppV2(
     val inventoryItems by dao.observeInventoryForHome(activeHomeId).collectAsState(initial = emptyList())
     val purchaseRequests by dao.observeRequestsForHome(activeHomeId).collectAsState(initial = emptyList())
 
+    fun triggerReauth(msg: String? = null) {
+        activeApiToken = ""
+        sessionPrefs.clearApiToken()
+        showUserSwitcherDialog = true
+        if (!msg.isNullOrBlank()) {
+            scope.launch { snackbarHostState.showSnackbar(msg) }
+        }
+    }
+
     LaunchedEffect(Unit) {
         scope.launch(Dispatchers.IO) {
-            dao.upsertUser(UserAccountEntity("user_admin", "Administrador del Hogar", "token-admin-local"))
-            dao.upsertUser(UserAccountEntity("user_2", "Integrante Familiar", "token-user-2"))
+            dao.upsertUser(UserAccountEntity("user_admin", "Administrador del Hogar", ""))
+            dao.upsertUser(UserAccountEntity("user_2", "Integrante Familiar", ""))
             dao.upsertUser(UserAccountEntity(activeUserId, activeDisplayName, activeApiToken))
             dao.upsertHome(HomeEntity(homeId = activeHomeId, name = "Departamento Principal"))
             dao.upsertMembership(HomeMembershipEntity(userId = activeUserId, homeId = activeHomeId, role = "MEMBER"))
-            authClient.refreshAllowedHomes(manualServerUrl, activeUserId, activeApiToken)
-            syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+            if (activeApiToken.isBlank()) {
+                withContext(Dispatchers.Main) {
+                    showUserSwitcherDialog = true
+                }
+            } else {
+                authClient.refreshAllowedHomes(manualServerUrl, activeUserId, activeApiToken)
+                val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                    withContext(Dispatchers.Main) {
+                        triggerReauth(syncRes.exceptionOrNull()?.message)
+                    }
+                }
+            }
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
             val currentCode = PackageInfoCompat.getLongVersionCode(pInfo).toInt()
-            apkUpdater.checkForUpdate(manualServerUrl, currentCode).onSuccess { info ->
+            apkUpdater.checkForUpdate(manualServerUrl, currentCode, activeApiToken).onSuccess { info ->
                 if (info != null) HogarNotificationHelper.notifyUpdateAvailable(context, info)
             }
         }
@@ -326,10 +347,17 @@ fun HogarSuperAppV2(
                 runCatching {
                     val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
                     val currentCode = PackageInfoCompat.getLongVersionCode(pInfo).toInt()
-                    apkUpdater.checkForUpdate(manualServerUrl, currentCode).onSuccess { info ->
+                    apkUpdater.checkForUpdate(manualServerUrl, currentCode, activeApiToken).onSuccess { info ->
                         if (info != null) HogarNotificationHelper.notifyUpdateAvailable(context, info)
                     }
-                    syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                    if (activeApiToken.isNotBlank()) {
+                        val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                        if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                            withContext(Dispatchers.Main) {
+                                triggerReauth(syncRes.exceptionOrNull()?.message)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -392,7 +420,7 @@ fun HogarSuperAppV2(
                 actions = {
                     AssistChip(
                         onClick = { showUserSwitcherDialog = true },
-                        label = { Text("Cambiar Usuario") }
+                        label = { Text(if (activeApiToken.isBlank()) "🔒 Iniciar Sesión" else "Cambiar Usuario") }
                     )
                 }
             )
@@ -454,6 +482,7 @@ fun HogarSuperAppV2(
                     cartItems = cartItems,
                     dao = dao,
                     syncManager = syncManager,
+                    onAuthRequired = { triggerReauth() },
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     }
@@ -467,9 +496,13 @@ fun HogarSuperAppV2(
                             MiDepartamento3DSeeder.seedRealApartment3D(dao, activeHomeId)
                             val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
                             withContext(Dispatchers.Main) {
-                                snackbarHostState.showSnackbar(
-                                    syncRes.getOrElse { "Maqueta 3D cargada localmente." }
-                                )
+                                if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                                    triggerReauth(syncRes.exceptionOrNull()?.message)
+                                } else {
+                                    snackbarHostState.showSnackbar(
+                                        syncRes.getOrElse { "Maqueta 3D cargada localmente." }
+                                    )
+                                }
                             }
                         }
                     }
@@ -483,6 +516,7 @@ fun HogarSuperAppV2(
                     requests = purchaseRequests,
                     dao = dao,
                     syncManager = syncManager,
+                    onAuthRequired = { triggerReauth() },
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     }
@@ -503,9 +537,15 @@ fun HogarSuperAppV2(
                         activeHomeId = homeId
                         sessionPrefs.saveSelectedHome(homeId)
                         scope.launch(Dispatchers.IO) {
-                            syncManager.syncFullHome(manualServerUrl, homeId, activeUserId, activeApiToken)
+                            val syncRes = syncManager.syncFullHome(manualServerUrl, homeId, activeUserId, activeApiToken)
+                            if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                                withContext(Dispatchers.Main) {
+                                    triggerReauth(syncRes.exceptionOrNull()?.message)
+                                }
+                            }
                         }
                     },
+                    onAuthRequired = { triggerReauth() },
                     onShowMessage = { msg ->
                         scope.launch { snackbarHostState.showSnackbar(msg) }
                     }
@@ -677,6 +717,7 @@ fun OcrPricesAndReceiptsScreen(
     cartItems: List<ShoppingCartItemEntity>,
     dao: HogarDao,
     syncManager: FullBiDirectionalSyncManager,
+    onAuthRequired: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -771,7 +812,13 @@ fun OcrPricesAndReceiptsScreen(
                 syncStatus = SyncState.PENDING_UPLOAD
             )
         )
-        syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+        val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+        if (syncRes.exceptionOrNull() is AuthRequiredException) {
+            withContext(Dispatchers.Main) {
+                onAuthRequired()
+                onShowMessage(syncRes.exceptionOrNull()?.message ?: "Inicia sesión con tu PIN.")
+            }
+        }
     }
 
     fun clearPriceCaptureInputs() {
@@ -1573,9 +1620,16 @@ fun OcrPricesAndReceiptsScreen(
                                 )
                             }
                             val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
-                            onShowMessage(
-                                syncRes.getOrElse { "Boleta PDF guardada localmente (${items.size} ítems)." }
-                            )
+                            if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                                withContext(Dispatchers.Main) {
+                                    onAuthRequired()
+                                    onShowMessage(syncRes.exceptionOrNull()?.message ?: "Boleta PDF guardada localmente; inicia sesión con tu PIN para subir.")
+                                }
+                            } else {
+                                onShowMessage(
+                                    syncRes.getOrElse { "Boleta PDF guardada localmente (${items.size} ítems)." }
+                                )
+                            }
                         }
                     }
                 )
@@ -1769,7 +1823,14 @@ fun OcrPricesAndReceiptsScreen(
                                         )
                                     )
                                 }
-                                syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                                val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                                if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                                    withContext(Dispatchers.Main) {
+                                        onAuthRequired()
+                                        onShowMessage(syncRes.exceptionOrNull()?.message ?: "Boleta guardada localmente; inicia sesión con tu PIN para subir.")
+                                    }
+                                    return@launch
+                                }
                             }
                             draftItems.clear()
                             onShowMessage("Boleta guardada con éxito.")
@@ -1936,6 +1997,7 @@ fun MultiUserPurchaseRequestsScreen(
     requests: List<PurchaseRequestEntity>,
     dao: HogarDao,
     syncManager: FullBiDirectionalSyncManager,
+    onAuthRequired: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -2111,11 +2173,18 @@ fun MultiUserPurchaseRequestsScreen(
                                     )
                                 )
                                 val syncRes = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
-                                onShowMessage(
-                                    syncRes.getOrElse {
-                                        if (existingBeingEdited != null) "Solicitud actualizada localmente." else "Solicitud guardada localmente."
+                                if (syncRes.exceptionOrNull() is AuthRequiredException) {
+                                    withContext(Dispatchers.Main) {
+                                        onAuthRequired()
+                                        onShowMessage(syncRes.exceptionOrNull()?.message ?: "Inicia sesión con tu PIN para sincronizar.")
                                     }
-                                )
+                                } else {
+                                    onShowMessage(
+                                        syncRes.getOrElse {
+                                            if (existingBeingEdited != null) "Solicitud actualizada localmente." else "Solicitud guardada localmente."
+                                        }
+                                    )
+                                }
                             }
                             resetEditor()
                         },
@@ -2312,6 +2381,7 @@ fun ServerSyncAndPlaceholdersScreen(
     apkUpdater: SelfHostedApkUpdater,
     onServerUrlChange: (String) -> Unit,
     onSelectHome: (String) -> Unit,
+    onAuthRequired: () -> Unit,
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -2353,6 +2423,27 @@ fun ServerSyncAndPlaceholdersScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (activeApiToken.isBlank()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Sesión requerida para sincronizar", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Tu sesión aún no tiene un token autenticado o expiró. Inicia sesión con tu usuario y PIN de 4 dígitos para sincronizar con el servidor.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(onClick = onAuthRequired, modifier = Modifier.fillMaxWidth()) {
+                        Text("🔒 Iniciar Sesión con PIN")
+                    }
+                }
+            }
+        }
+
         MinimizableSectionCard(
             title = "Sincronización Offline-First con Servidor Cloud",
             subtitle = "Hogar activo: $activeHomeId",
@@ -2390,6 +2481,9 @@ fun ServerSyncAndPlaceholdersScreen(
                 onClick = {
                     scope.launch {
                         val res = syncManager.syncFullHome(manualServerUrl, activeHomeId, activeUserId, activeApiToken)
+                        if (res.exceptionOrNull() is AuthRequiredException) {
+                            onAuthRequired()
+                        }
                         onShowMessage(res.getOrElse { it.message ?: "Error de sincronización" })
                     }
                 },
@@ -2413,7 +2507,7 @@ fun ServerSyncAndPlaceholdersScreen(
                     isOtaBusy = true
                     otaStatusText = "Buscando nueva versión en $manualServerUrl..."
                     scope.launch {
-                        val res = apkUpdater.checkForUpdate(manualServerUrl, currentVersionCode)
+                        val res = apkUpdater.checkForUpdate(manualServerUrl, currentVersionCode, activeApiToken)
                         isOtaBusy = false
                         res.onSuccess { info ->
                             availableUpdate = info
@@ -2441,7 +2535,7 @@ fun ServerSyncAndPlaceholdersScreen(
                         isOtaBusy = true
                         otaStatusText = "Descargando APK v${info.versionName}..."
                         scope.launch {
-                            val res = apkUpdater.downloadAndInstallApk(manualServerUrl, info.apkPath, info.versionCode)
+                            val res = apkUpdater.downloadAndInstallApk(manualServerUrl, info.apkPath, info.versionCode, activeApiToken)
                             isOtaBusy = false
                             res.onSuccess { msg ->
                                 otaStatusText = msg

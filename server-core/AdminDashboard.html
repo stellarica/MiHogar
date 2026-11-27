@@ -30,6 +30,7 @@
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
+      <span id="admin-user-badge" class="hidden px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-sky-500/20 border border-sky-500/40 text-sky-300"></span>
       <span id="server-status-badge" class="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-slate-800 border border-slate-700 text-slate-300">
         Conectando...
       </span>
@@ -42,6 +43,9 @@
       </button>
       <button id="btn-save-server" type="button" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition">
         Guardar Cambios (Servidor / JSON)
+      </button>
+      <button id="btn-admin-logout" type="button" class="hidden px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-700/80 hover:bg-rose-600 text-white transition">
+        🔒 Cerrar Sesión
       </button>
     </div>
   </header>
@@ -66,6 +70,44 @@
   </nav>
 
   <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-emerald-600 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow-xl"></div>
+
+  <!-- Modal de Autenticación de Administrador -->
+  <div id="admin-auth-modal" class="hidden fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4">
+    <form id="admin-auth-form" class="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-6 space-y-4 shadow-2xl">
+      <div>
+        <span class="text-[10px] font-bold uppercase tracking-wider text-sky-400">Acceso Protegido</span>
+        <h3 id="admin-login-title" class="text-lg font-bold text-white mt-0.5">Iniciar Sesión en Admin</h3>
+        <p id="admin-login-subtitle" class="text-xs text-slate-400 mt-1">
+          Ingresa con un usuario administrador y su PIN de 4 dígitos para acceder a los datos del servidor.
+        </p>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="text-xs font-medium text-slate-300 block mb-1">Usuario Administrador</label>
+          <input id="admin-login-username" type="text" value="admin" autocomplete="username" placeholder="admin"
+            class="w-full px-3 py-2 text-sm rounded-lg bg-slate-800 border border-slate-600 text-white focus:outline-none focus:border-sky-500" />
+        </div>
+        <div>
+          <label id="admin-login-pin-label" class="text-xs font-medium text-slate-300 block mb-1">PIN (4 dígitos)</label>
+          <input id="admin-login-pin" type="password" maxlength="4" inputmode="numeric" autocomplete="current-password" placeholder="••••"
+            class="w-full px-3 py-2 text-center tracking-[0.6em] text-lg font-bold rounded-lg bg-slate-800 border border-slate-600 text-white focus:outline-none focus:border-sky-500" />
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+          <input id="admin-remember-session" type="checkbox" class="rounded bg-slate-800 border-slate-600 text-sky-500" />
+          <span>Recordar sesión en este navegador</span>
+        </label>
+        <p id="admin-login-error" class="hidden text-xs text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2"></p>
+      </div>
+      <div class="flex gap-2">
+        <button id="btn-admin-login-back" type="button" class="hidden px-3 py-2 text-xs rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300">
+          Volver
+        </button>
+        <button id="btn-admin-login" type="submit" class="flex-1 py-2.5 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition">
+          🔐 Ingresar al Panel Admin
+        </button>
+      </div>
+    </form>
+  </div>
 
   <!-- Modal de Primer Inicio de Sesión (Establecer PIN de 4 dígitos) -->
   <div id="pin-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -516,6 +558,10 @@
           <option value="OWNER">OWNER</option>
           <option value="READ_ONLY">READ_ONLY</option>
         </select>
+        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+          <input id="new-user-is-admin" type="checkbox" class="rounded bg-slate-800 border-slate-600 text-sky-500" />
+          <span>Permisos de Administrador (/admin)</span>
+        </label>
         <button id="btn-create-user" type="button" class="w-full py-2 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white">Crear Usuario (PIN en 1er Login)</button>
       </div>
       <div class="lg:col-span-2 p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-2">
@@ -542,11 +588,17 @@
 
   <script>
     const isServerMode = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+    const AUTH_TOKEN_KEY = 'mihogar_admin_token';
+    const AUTH_USER_KEY = 'mihogar_admin_user';
 
-    let state = {
+    let adminAuthToken = isServerMode ? (sessionStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem(AUTH_TOKEN_KEY) || '') : '';
+    let adminAuthUsername = isServerMode ? (sessionStorage.getItem(AUTH_USER_KEY) || localStorage.getItem(AUTH_USER_KEY) || '') : '';
+    let adminLoginMode = 'login'; // 'login' | 'set_pin'
+
+    let state = isServerMode ? { users: [], memberships: [], homes: {} } : {
       users: [
-        { userId: 'user_admin', username: 'admin', displayName: 'Administrador', pinHash: null, mustSetPin: true, isAdmin: true, apiToken: 'token-admin-local' },
-        { userId: 'user_2', username: 'familiar', displayName: 'Familiar', pinHash: null, mustSetPin: true, isAdmin: false, apiToken: 'token-user-2' }
+        { userId: 'user_admin', username: 'admin', displayName: 'Administrador', pinHash: null, mustSetPin: true, isAdmin: true, apiToken: '' },
+        { userId: 'user_2', username: 'familiar', displayName: 'Familiar', pinHash: null, mustSetPin: true, isAdmin: false, apiToken: '' }
       ],
       memberships: [
         { userId: 'user_admin', homeId: 'depto_principal', role: 'OWNER' },
@@ -804,17 +856,103 @@
       return copy;
     }
 
+    function saveAdminSession(token, username, remember) {
+      adminAuthToken = token || '';
+      adminAuthUsername = username || '';
+      sessionStorage.removeItem(AUTH_TOKEN_KEY);
+      sessionStorage.removeItem(AUTH_USER_KEY);
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+      localStorage.removeItem(AUTH_USER_KEY);
+      if (adminAuthToken) {
+        const storage = remember ? localStorage : sessionStorage;
+        storage.setItem(AUTH_TOKEN_KEY, adminAuthToken);
+        storage.setItem(AUTH_USER_KEY, adminAuthUsername);
+      }
+      updateAdminHeaderAuthUi();
+    }
+
+    function clearAdminSession() {
+      saveAdminSession('', '', false);
+      if (isServerMode) {
+        state = { users: [], memberships: [], homes: {} };
+        renderAll();
+      }
+    }
+
+    function updateAdminHeaderAuthUi() {
+      const userBadge = document.getElementById('admin-user-badge');
+      const logoutBtn = document.getElementById('btn-admin-logout');
+      if (isServerMode && adminAuthToken) {
+        userBadge.textContent = `👤 @${adminAuthUsername || 'admin'}`;
+        userBadge.classList.remove('hidden');
+        logoutBtn.classList.remove('hidden');
+      } else {
+        userBadge.classList.add('hidden');
+        logoutBtn.classList.add('hidden');
+      }
+    }
+
+    function openAdminAuthModal(errorMessage = '') {
+      if (!isServerMode) return;
+      const modal = document.getElementById('admin-auth-modal');
+      const errEl = document.getElementById('admin-login-error');
+      const titleEl = document.getElementById('admin-login-title');
+      const subEl = document.getElementById('admin-login-subtitle');
+      const pinLabelEl = document.getElementById('admin-login-pin-label');
+      const submitBtn = document.getElementById('btn-admin-login');
+      const backBtn = document.getElementById('btn-admin-login-back');
+
+      if (adminLoginMode === 'set_pin') {
+        titleEl.textContent = 'Primer Inicio: Crear PIN Admin';
+        subEl.textContent = 'Este administrador aún no tiene PIN. Crea uno numérico de 4 dígitos para proteger el panel.';
+        pinLabelEl.textContent = 'Nuevo PIN (4 dígitos)';
+        submitBtn.textContent = '💾 Guardar PIN e Ingresar';
+        backBtn.classList.remove('hidden');
+      } else {
+        titleEl.textContent = 'Iniciar Sesión en Admin';
+        subEl.textContent = 'Ingresa con un usuario administrador y su PIN de 4 dígitos para acceder a los datos del servidor.';
+        pinLabelEl.textContent = 'PIN (4 dígitos)';
+        submitBtn.textContent = '🔐 Ingresar al Panel Admin';
+        backBtn.classList.add('hidden');
+      }
+
+      if (errorMessage) {
+        errEl.textContent = errorMessage;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+      modal.classList.remove('hidden');
+      updateAdminHeaderAuthUi();
+    }
+
+    function closeAdminAuthModal() {
+      adminLoginMode = 'login';
+      document.getElementById('admin-login-pin').value = '';
+      document.getElementById('admin-login-error').classList.add('hidden');
+      document.getElementById('admin-auth-modal').classList.add('hidden');
+      updateAdminHeaderAuthUi();
+    }
+
     async function apiRequest(url, options = {}) {
-      const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-        ...options
-      });
+      const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+      if (adminAuthToken && !headers.Authorization) {
+        headers.Authorization = `Bearer ${adminAuthToken}`;
+      }
+      const res = await fetch(url, { ...options, headers });
       const text = await res.text();
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
       if (!res.ok) {
         const errMsg = (data && data.error) || (data && data.message) || `Error HTTP ${res.status}`;
-        throw new Error(errMsg);
+        if ((res.status === 401 || (res.status === 403 && url.startsWith('/api/v1/admin'))) && !options.skipAuthPrompt) {
+          clearAdminSession();
+          openAdminAuthModal(errMsg);
+        }
+        const errorObj = new Error(errMsg);
+        errorObj.status = res.status;
+        errorObj.data = data;
+        throw errorObj;
       }
       return data;
     }
@@ -826,6 +964,11 @@
         renderAll();
         return;
       }
+      if (!adminAuthToken) {
+        setStatusBadge(false, 'Autenticación requerida');
+        openAdminAuthModal();
+        return;
+      }
       try {
         const remote = await apiRequest('/api/v1/admin/state', { method: 'GET' });
         state = remote;
@@ -833,13 +976,16 @@
         if (homeIds.length && !state.homes[activeHomeId]) {
           activeHomeId = homeIds[0];
         }
+        closeAdminAuthModal();
         setStatusBadge(true, 'Servidor Conectado · Guardado Automático');
         ensureInitialSelection();
         renderAll();
         if (!silent) showToast('Estado recargado desde el servidor.');
       } catch (err) {
-        setStatusBadge(false, 'Sin conexión al servidor');
-        showToast(`No se pudo cargar desde el servidor: ${err.message}`, true);
+        setStatusBadge(false, err.status === 401 || err.status === 403 ? 'Autenticación requerida' : 'Sin conexión al servidor');
+        if (err.status !== 401 && err.status !== 403) {
+          showToast(`No se pudo cargar desde el servidor: ${err.message}`, true);
+        }
         ensureInitialSelection();
         renderAll();
       }
@@ -2271,8 +2417,8 @@
         div.className = 'p-2.5 rounded bg-slate-800 border border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs';
         div.innerHTML = `
           <div>
-            <div><b>${u.displayName}</b> <code class="text-sky-400">@${u.username}</code></div>
-            <div class="text-[11px] text-slate-400">Hogares: ${homesAccess}</div>
+            <div><b>${escapeHtml(u.displayName)}</b> <code class="text-sky-400">@${escapeHtml(u.username)}</code> ${u.isAdmin ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30">ADMIN</span>' : ''}</div>
+            <div class="text-[11px] text-slate-400">Hogares: ${escapeHtml(homesAccess)}</div>
           </div>
           <div class="flex items-center gap-2">
             <span class="text-[10px] px-2 py-0.5 rounded ${needsPin ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'}">${needsPin ? 'PIN pendiente 1er login' : 'PIN activo'}</span>
@@ -2340,6 +2486,7 @@
       const un = document.getElementById('new-username').value.trim().toLowerCase();
       const dn = document.getElementById('new-displayname').value.trim();
       const role = document.getElementById('new-user-role').value;
+      const makeAdmin = Boolean(document.getElementById('new-user-is-admin').checked);
       if (!un || !dn) { showToast('Ingresa username y display name.', true); return; }
 
       if (isServerMode) {
@@ -2349,12 +2496,13 @@
             body: JSON.stringify({
               username: un,
               displayName: dn,
-              isAdmin: false,
+              isAdmin: makeAdmin,
               homeRoles: { [activeHomeId]: role }
             })
           });
           document.getElementById('new-username').value = '';
           document.getElementById('new-displayname').value = '';
+          document.getElementById('new-user-is-admin').checked = false;
           await loadStateFromServer(true);
           showToast(`Usuario @${un} creado y guardado en servidor.`);
         } catch (err) {
@@ -2363,10 +2511,11 @@
       } else {
         if (state.users.some(u => u.username === un)) { showToast('Ese username ya existe.', true); return; }
         const uid = 'user_' + Date.now();
-        state.users.push({ userId: uid, username: un, displayName: dn, pinHash: null, mustSetPin: true, isAdmin: false, apiToken: '' });
+        state.users.push({ userId: uid, username: un, displayName: dn, pinHash: null, mustSetPin: true, isAdmin: makeAdmin, apiToken: '' });
         state.memberships.push({ userId: uid, homeId: activeHomeId, role });
         document.getElementById('new-username').value = '';
         document.getElementById('new-displayname').value = '';
+        document.getElementById('new-user-is-admin').checked = false;
         showToast(`Usuario @${un} creado.`);
         renderAll();
       }
@@ -2465,7 +2614,101 @@
       renderer.render(scene, camera);
     }
 
+    // Autenticación de Administrador (/admin)
+    document.getElementById('btn-admin-login-back').addEventListener('click', () => {
+      adminLoginMode = 'login';
+      document.getElementById('admin-login-pin').value = '';
+      openAdminAuthModal('');
+    });
+
+    document.getElementById('btn-admin-logout').addEventListener('click', async () => {
+      if (isServerMode && adminAuthToken) {
+        try {
+          await apiRequest('/api/v1/auth/logout', { method: 'POST', skipAuthPrompt: true });
+        } catch (_) {}
+      }
+      clearAdminSession();
+      setStatusBadge(false, 'Sesión cerrada');
+      openAdminAuthModal('Sesión cerrada correctamente.');
+    });
+
+    document.getElementById('admin-auth-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const username = document.getElementById('admin-login-username').value.trim().toLowerCase();
+      const pin = document.getElementById('admin-login-pin').value.trim();
+      const remember = Boolean(document.getElementById('admin-remember-session').checked);
+      if (!username) {
+        openAdminAuthModal('Ingresa el nombre de usuario administrador.');
+        return;
+      }
+
+      try {
+        if (adminLoginMode === 'set_pin') {
+          if (!/^\d{4}$/.test(pin)) {
+            openAdminAuthModal('El nuevo PIN debe tener exactamente 4 dígitos numéricos.');
+            return;
+          }
+          const resp = await apiRequest('/api/v1/auth/set-pin', {
+            method: 'POST',
+            skipAuthPrompt: true,
+            body: JSON.stringify({ username, newPin: pin })
+          });
+          if (!resp.isAdmin) {
+            if (resp.apiToken) {
+              await apiRequest('/api/v1/auth/logout', {
+                method: 'POST',
+                skipAuthPrompt: true,
+                headers: { Authorization: `Bearer ${resp.apiToken}` }
+              }).catch(() => {});
+            }
+            adminLoginMode = 'login';
+            openAdminAuthModal(`La cuenta @${username} no tiene permisos de administrador.`);
+            return;
+          }
+          saveAdminSession(resp.apiToken, resp.username || username, remember);
+          await loadStateFromServer(true);
+          showToast(`PIN configurado e ingreso como @${resp.username || username}.`);
+          return;
+        }
+
+        const resp = await apiRequest('/api/v1/auth/login', {
+          method: 'POST',
+          skipAuthPrompt: true,
+          body: JSON.stringify({ username, pin: pin || null })
+        });
+        if (resp.status === 'MUST_SET_PIN') {
+          if (!resp.isAdmin) {
+            openAdminAuthModal(`La cuenta @${username} no tiene permisos de administrador.`);
+            return;
+          }
+          adminLoginMode = 'set_pin';
+          document.getElementById('admin-login-pin').value = '';
+          openAdminAuthModal('');
+          return;
+        }
+        if (resp.status !== 'OK' || !resp.apiToken) {
+          openAdminAuthModal(resp.message || 'Credenciales inválidas.');
+          return;
+        }
+        if (!resp.isAdmin) {
+          await apiRequest('/api/v1/auth/logout', {
+            method: 'POST',
+            skipAuthPrompt: true,
+            headers: { Authorization: `Bearer ${resp.apiToken}` }
+          }).catch(() => {});
+          openAdminAuthModal(`La cuenta @${username} no tiene permisos de administrador.`);
+          return;
+        }
+        saveAdminSession(resp.apiToken, resp.username || username, remember);
+        await loadStateFromServer(true);
+        showToast(`Sesión iniciada como @${resp.username || username}.`);
+      } catch (err) {
+        openAdminAuthModal(err.message || 'Error al autenticar.');
+      }
+    });
+
     window.addEventListener('resize', resize3D);
+    updateAdminHeaderAuthUi();
     loadStateFromServer(true);
     resize3D();
     animate();
