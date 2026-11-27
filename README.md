@@ -10,17 +10,19 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 - **Gastos y Boletas (Últimas 4 Semanas)**: Historial de compras filtrado automáticamente a las boletas con fecha dentro de las **últimas 4 semanas (28 días)** y totales calculados dinámicamente según la visibilidad de cada ítem (`PUBLIC`, `HIDDEN`, `CAMOUFLAGED` con nombre y precio aparente).
 - **Cámara OCR y Boletas PDF**:
   - **Cámara en vivo** (`FixedLiveCameraScanner`) con solicitud de permiso en tiempo de ejecución y modo `COMPATIBLE` para evitar pantalla negra.
-  - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` en alta resolución, enderezado automático de páginas inclinadas y reconstrucción geométrica de filas con editor previo (incluyendo tienda, folio, fecha y productos).
-  - Parsers calibrados para flejes de góndola y boletas de Lider Chile (`LiderShelfTagOcrParser`, `LiderReceiptOcrParser`).
+  - **Lista de Compras en Vivo y Calculadora (`🛒 Lista`)**: agrega productos manuales o escaneados desde góndola, calcula totales con ofertas condicionales (`X por $Y`, o `$Z` unitario) y guarda cada precio escaneado automáticamente en el historial.
+  - **Historial de Precios por Producto con Fechas (`🏷️ Precios`)**: captura minimizable y listado agrupado por nombre de producto con historial cronológico de fechas y tiendas.
+  - **Importador de boletas PDF** (`PdfReceiptOcrImporter`) usando `PdfRenderer` en alta resolución, enderezado automático de páginas inclinadas y editor completo totalmente desplazable y minimizable.
+  - Parsers calibrados para flejes de góndola (incluyendo promos `4x$2.390 + P. unitario`) y boletas de Lider Chile (`LiderShelfTagOcrParser`, `LiderReceiptOcrParser`).
 - **Hogar 3D y Stock**:
   - Pestaña completamente **desplazable verticalmente** y **minimizable** (`Minimizar 3D` / `Mostrar 3D`) para priorizar la lista de stock visible.
   - Visor 3D interactivo (`SafeClickableApartment3DCanvas`): rota con gestos y toca cualquier **cuadro amarillo** (mueble/almacenamiento) para ver sus compartimentos y los productos guardados en su interior.
   - Seeder idempotente (`MiDepartamento3DSeeder`) con 8 habitaciones/sectores y 29 ubicaciones reales.
-- **Solicitudes de Compra Multi-Usuario**: Cualquier integrante puede solicitar artículos (públicos, camuflados o privados) y aprobarlos sincronizando en tiempo real con el hogar.
-- **Sesión Persistente & OTA**:
+- **Solicitudes de Compra Multi-Usuario**: solicitudes con **múltiples productos**, editables mientras estén pendientes, alcance simple (`Para todos` o `Solo yo`), botón **`Marcar Comprado`**, caducidad automática a los **7 días** de compradas y notificación al solicitante al cumplirse.
+- **Sesión Persistente, Notificaciones y OTA Horaria**:
   - `AppSessionPrefs` recuerda la URL del servidor, usuario autenticado (`userId`, `apiToken`) y hogar activo al cerrar la app.
-  - `FullBiDirectionalSyncManager` sincroniza bidireccionalmente sectores 3D, almacenamientos, inventario, precios, boletas y solicitudes sin pérdida por cascadas en Room.
-  - `SelfHostedApkUpdater` consulta `/api/v1/app/version`, descarga `/api/v1/app/latest.apk` y abre el instalador nativo de Android vía `FileProvider`.
+  - `FullBiDirectionalSyncManager` sincroniza bidireccionalmente sectores 3D, almacenamientos, inventario, precios históricos con fechas, boletas y solicitudes.
+  - `HourlyUpdateAndSyncJobService` + chequeo horario en segundo plano notifican cuando hay una nueva versión APK disponible o cuando alguien compra una solicitud tuya (`SelfHostedApkUpdater` vía `FileProvider`).
 
 ### 2. Servidor Independiente y Admin Dashboard (`server-core/`)
 - **Backend Kotlin JVM** (`HogarCoreServer.kt`): API REST sin dependencias pesadas usando `com.sun.net.httpserver.HttpServer` y persistencia atómica en `server-core/hogar_core_data.json`.
@@ -40,7 +42,7 @@ Ecosistema **Offline-First** para gestión integral del hogar: inventario ubicad
 MiHogar/
 ├── android-app/                             # Cliente Android (Kotlin + Jetpack Compose + Room + ML Kit)
 │   └── app/
-│       ├── build.gradle.kts                 # Dependencias y versión (v4.2.6 / versionCode 9)
+│       ├── build.gradle.kts                 # Dependencias y versión (v4.3.0 / versionCode 10)
 │       └── src/main/
 │           ├── AndroidManifest.xml          # Permisos CAMERA, INTERNET, REQUEST_INSTALL_PACKAGES + FileProvider
 │           ├── res/xml/file_paths.xml       # Rutas FileProvider para instalación OTA

@@ -107,14 +107,17 @@ data class PriceRecordDto(
     val recordId: Long,
     val homeId: String,
     val barcodeEan: String? = null,
-    val productName: String,
-    val storeName: String,
+    val productName: String = "",
+    val storeName: String = "Lider",
     val capturedPriceClp: Int,
     val normalPriceClp: Int? = null,
+    val promoMinQty: Int? = null,
+    val promoBundlePriceClp: Int? = null,
     val unitMeasurePriceText: String? = null,
     val isOffer: Boolean = false,
     val offerValidityText: String? = null,
     val capturedByUserId: String,
+    val recordedDateText: String = "",
     val recordedAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -161,6 +164,12 @@ data class PurchaseRequestDto(
     val apparentItemName: String? = null,
     val apparentPriceClp: Int? = null,
     val status: String = "PENDIENTE",
+    val targetScope: String = "EVERYONE",
+    val itemsJson: String = "[]",
+    val boughtAtMillis: Long? = null,
+    val boughtByUserId: String? = null,
+    val boughtByName: String? = null,
+    val isDeleted: Boolean = false,
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -601,13 +610,26 @@ object CoreRepository {
             val apparentTotal = (visibleItems.sumOf { (it.realUnitPriceClp * it.quantity) - it.discountClp } - receipt.globalDiscountClp).coerceAtLeast(0)
             receipt.copy(realTotalClp = apparentTotal, items = visibleItems)
         }
-        val filteredRequests = home.purchaseRequests.mapNotNull { req ->
-            if (req.requesterUserId == viewerUserId || req.visibilityMode == "PUBLIC") req
-            else if (req.visibilityMode == "HIDDEN") null
-            else req.copy(
-                requestedItemName = req.apparentItemName ?: "Encargo de supermercado",
-                estimatedPriceClp = req.apparentPriceClp ?: req.estimatedPriceClp
-            )
+        val now = System.currentTimeMillis()
+        val weekMillis = 7L * 24L * 60L * 60L * 1000L
+        val filteredRequests = home.purchaseRequests.mapNotNull { rawReq ->
+            val normalizedStatus = if (rawReq.status == "APROBADA") "COMPRADA" else rawReq.status
+            val req = if (normalizedStatus != rawReq.status) {
+                rawReq.copy(status = normalizedStatus, boughtAtMillis = rawReq.boughtAtMillis ?: rawReq.updatedAtMillis)
+            } else {
+                rawReq
+            }
+            if (req.isDeleted) return@mapNotNull null
+            if (req.status == "COMPRADA") {
+                val fulfilledAt = req.boughtAtMillis ?: req.updatedAtMillis
+                if ((now - fulfilledAt) > weekMillis) return@mapNotNull null
+            }
+            val isPersonal = req.targetScope == "SELF" || req.visibilityMode == "HIDDEN"
+            if (isPersonal && req.requesterUserId != viewerUserId) {
+                null
+            } else {
+                req
+            }
         }
         return HomeSyncResponse(
             homeId = home.homeId,
@@ -646,9 +668,21 @@ object CoreRepository {
             }
             if (idx == -1) home.pastReceipts.add(inc) else if (inc.updatedAtMillis >= home.pastReceipts[idx].updatedAtMillis) home.pastReceipts[idx] = inc
         }
-        req.purchaseRequests.forEach { inc ->
+        req.purchaseRequests.forEach { rawInc ->
+            val inc = if (rawInc.status == "APROBADA") {
+                rawInc.copy(status = "COMPRADA", boughtAtMillis = rawInc.boughtAtMillis ?: rawInc.updatedAtMillis)
+            } else {
+                rawInc
+            }
             val idx = home.purchaseRequests.indexOfFirst { it.requestId == inc.requestId }
             if (idx == -1) home.purchaseRequests.add(inc) else if (inc.updatedAtMillis >= home.purchaseRequests[idx].updatedAtMillis) home.purchaseRequests[idx] = inc
+        }
+        val weekAgoCutoff = System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
+        home.purchaseRequests.removeAll { req ->
+            val normalizedStatus = if (req.status == "APROBADA") "COMPRADA" else req.status
+            val expiredBought = normalizedStatus == "COMPRADA" && ((req.boughtAtMillis ?: req.updatedAtMillis) < weekAgoCutoff)
+            val expiredDelete = req.isDeleted && (req.updatedAtMillis < weekAgoCutoff)
+            expiredBought || expiredDelete
         }
         persist()
     }

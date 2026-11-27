@@ -89,6 +89,20 @@ class AppSessionPrefs(context: Context) {
     fun saveSelectedHome(homeId: String) {
         prefs.edit().putString("selectedHomeId", homeId).apply()
     }
+
+    fun getLastNotifiedUpdateVersionCode(): Int =
+        prefs.getInt("last_notified_update_code", 0)
+
+    fun setLastNotifiedUpdateVersionCode(code: Int) {
+        prefs.edit().putInt("last_notified_update_code", code).apply()
+    }
+
+    fun wasRequestFulfillmentNotified(userId: String, requestId: Long): Boolean =
+        prefs.getBoolean("req_fulfilled_notified_${userId}_$requestId", false)
+
+    fun markRequestFulfillmentNotified(userId: String, requestId: Long) {
+        prefs.edit().putBoolean("req_fulfilled_notified_${userId}_$requestId", true).apply()
+    }
 }
 
 // =========================================================================
@@ -247,10 +261,13 @@ data class RemotePriceRecordDto(
     val storeName: String,
     val capturedPriceClp: Int,
     val normalPriceClp: Int? = null,
+    val promoMinQty: Int? = null,
+    val promoBundlePriceClp: Int? = null,
     val unitMeasurePriceText: String? = null,
     val isOffer: Boolean = false,
     val offerValidityText: String? = null,
     val capturedByUserId: String,
+    val recordedDateText: String = "",
     val recordedAtMillis: Long = 0L
 )
 
@@ -308,7 +325,10 @@ data class RemoteSyncResponse(
     val purchaseRequests: List<PurchaseRequestEntity> = emptyList()
 )
 
-class FullBiDirectionalSyncManager(private val dao: HogarDao) {
+class FullBiDirectionalSyncManager(
+    private val dao: HogarDao,
+    private val appContext: Context? = null
+) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -380,18 +400,23 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
             }
             val pendingPrices = dao.getPendingPriceRecords(homeId).map { rec ->
                 val prod = dao.getProductById(rec.productId)
+                val resolvedName = rec.productName.ifBlank { prod?.name ?: "Producto" }
+                val resolvedDate = rec.recordedDateText.ifBlank { ReceiptDateUtils.formatEpochMillis(rec.recordedAtMillis) }
                 RemotePriceRecordDto(
                     recordId = rec.recordId,
                     homeId = rec.homeId,
                     barcodeEan = rec.barcodeEan,
-                    productName = prod?.name ?: "Producto",
+                    productName = resolvedName,
                     storeName = rec.storeName,
                     capturedPriceClp = rec.capturedPriceClp,
                     normalPriceClp = rec.normalPriceClp,
+                    promoMinQty = rec.promoMinQty,
+                    promoBundlePriceClp = rec.promoBundlePriceClp,
                     unitMeasurePriceText = rec.unitMeasurePriceText,
                     isOffer = rec.isOffer,
                     offerValidityText = rec.offerValidityText,
                     capturedByUserId = rec.capturedByUserId,
+                    recordedDateText = resolvedDate,
                     recordedAtMillis = rec.recordedAtMillis
                 )
             }
@@ -609,6 +634,44 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                     dao.deleteSyncedSectorsNotIn(homeId, keepSectorIds)
                 }
 
+                // 3b) Aplicar registros históricos de precios descargados del servidor
+                remote.priceRecords.forEach { pr ->
+                    if (dao.getPriceRecordById(pr.recordId) == null) {
+                        val prodId = dao.upsertProduct(
+                            ProductEntity(
+                                name = pr.productName.ifBlank { "Producto" },
+                                barcodeEan = pr.barcodeEan,
+                                lastKnownPrice = pr.capturedPriceClp,
+                                regularPrice = pr.normalPriceClp ?: pr.capturedPriceClp,
+                                isOnOffer = pr.isOffer,
+                                syncStatus = SyncState.SYNCED
+                            )
+                        )
+                        val dateText = pr.recordedDateText.ifBlank { ReceiptDateUtils.formatEpochMillis(pr.recordedAtMillis) }
+                        dao.insertPriceRecord(
+                            PriceRecordEntity(
+                                recordId = pr.recordId,
+                                homeId = homeId,
+                                productId = prodId,
+                                productName = pr.productName.ifBlank { "Producto" },
+                                barcodeEan = pr.barcodeEan,
+                                storeName = pr.storeName,
+                                capturedPriceClp = pr.capturedPriceClp,
+                                normalPriceClp = pr.normalPriceClp,
+                                promoMinQty = pr.promoMinQty,
+                                promoBundlePriceClp = pr.promoBundlePriceClp,
+                                unitMeasurePriceText = pr.unitMeasurePriceText,
+                                isOffer = pr.isOffer,
+                                offerValidityText = pr.offerValidityText,
+                                capturedByUserId = pr.capturedByUserId,
+                                recordedDateText = dateText,
+                                recordedAtMillis = pr.recordedAtMillis,
+                                syncStatus = SyncState.SYNCED
+                            )
+                        )
+                    }
+                }
+
                 // 4) Aplicar boletas sincronizadas (incluidas fechas e ítems editados en /admin) y podar eliminadas
                 val keptReceiptIds = mutableListOf<Long>()
                 remote.pastReceipts.forEach { r ->
@@ -661,12 +724,27 @@ class FullBiDirectionalSyncManager(private val dao: HogarDao) {
                     dao.deleteSyncedReceiptsNotIn(homeId, keptReceiptIds.distinct())
                 }
 
-                // 5) Aplicar solicitudes de compra de TODOS los usuarios del hogar
+                // 5) Aplicar solicitudes de compra, notificar si compraron una solicitud del usuario y podar > 7 días
+                val sessionPrefs = appContext?.let { AppSessionPrefs(it) }
                 remote.purchaseRequests.forEach { reqItem ->
-                    dao.insertPurchaseRequest(
-                        reqItem.copy(homeId = homeId, syncStatus = SyncState.SYNCED)
+                    val normalizedStatus = if (reqItem.status == "APROBADA") "COMPRADA" else reqItem.status
+                    val normalizedReq = reqItem.copy(
+                        homeId = homeId,
+                        status = normalizedStatus,
+                        syncStatus = SyncState.SYNCED
                     )
+                    if (!normalizedReq.isDeleted && normalizedReq.isBought() && normalizedReq.requesterUserId == userId) {
+                        if (appContext != null && sessionPrefs != null && !sessionPrefs.wasRequestFulfillmentNotified(userId, normalizedReq.requestId)) {
+                            if (normalizedReq.boughtByUserId != userId) {
+                                HogarNotificationHelper.notifyRequestFulfilled(appContext, normalizedReq)
+                            }
+                            sessionPrefs.markRequestFulfillmentNotified(userId, normalizedReq.requestId)
+                        }
+                    }
+                    dao.insertPurchaseRequest(normalizedReq)
                 }
+                val weekAgoCutoff = System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
+                dao.pruneExpiredRequests(homeId, weekAgoCutoff)
 
                 Result.success(
                     "Sincronizado: ${remote.sectors3D.size} sectores, ${remote.inventoryObjects.size} objetos en stock, ${remote.pastReceipts.size} boletas y ${remote.purchaseRequests.size} solicitudes."

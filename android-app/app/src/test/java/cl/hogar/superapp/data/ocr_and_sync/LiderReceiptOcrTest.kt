@@ -1,5 +1,9 @@
 package cl.hogar.superapp.data.ocr_and_sync
 
+import cl.hogar.superapp.data.local.PurchaseRequestEntity
+import cl.hogar.superapp.data.local.RequestItemsCodec
+import cl.hogar.superapp.data.local.RequestStatus
+import cl.hogar.superapp.data.local.RequestedShoppingItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -237,5 +241,100 @@ class LiderReceiptOcrTest {
         assertFalse(ReceiptDateUtils.isWithinPastFourWeeks("28/10/2026", today)) // 29 días
         assertFalse(ReceiptDateUtils.isWithinPastFourWeeks("", today))
         assertFalse(ReceiptDateUtils.isWithinPastFourWeeks("   ", today))
+    }
+
+    @Test
+    fun parsesConditionalMultiBuyShelfTagsAndCalculatesBundlePlusRemainderTotals() {
+        val yogurtTag = """
+            Precio Rebajado
+            4x$2.390
+            pagando con todo medio de pago
+            P. unitario: $ 690 Ahorro: $370
+            YOG PROT+ FRUTILLA 155GR
+            SOPROLE
+            $3.855 x KG
+            Vigencia: del 9 de octubre al 6 de enero
+            * 7 8 0 2 9 0 0 0 0 1 4 0 7 *
+            Destacado: LISTA 4 2026 EXP- P.REBAJADO Item: 646532
+            Categoria: 8424 - YOGURT
+        """.trimIndent()
+
+        val parsedYogurt = LiderShelfTagOcrParser.parse(yogurtTag)
+        assertEquals("YOG PROT+ FRUTILLA 155GR", parsedYogurt.productName)
+        assertEquals("SOPROLE", parsedYogurt.brand)
+        assertEquals(690, parsedYogurt.currentPriceClp)
+        assertEquals(690, parsedYogurt.normalPriceClp)
+        assertEquals(4, parsedYogurt.promoMinQty)
+        assertEquals(2390, parsedYogurt.promoBundlePriceClp)
+        assertEquals(370, parsedYogurt.savingsClp)
+        assertEquals("7802900001407", parsedYogurt.barcodeOrSku)
+        assertTrue(parsedYogurt.isOffer)
+
+        assertEquals(2070, PriceCalculationUtils.calculateLineTotalClp(3, 690, 4, 2390))
+        assertEquals(2390, PriceCalculationUtils.calculateLineTotalClp(4, 690, 4, 2390))
+        assertEquals(3080, PriceCalculationUtils.calculateLineTotalClp(5, 690, 4, 2390))
+        assertEquals(4780, PriceCalculationUtils.calculateLineTotalClp(8, 690, 4, 2390))
+
+        val liveanTag = """
+            Precio Rebajado
+            10x$1.890
+            pagando con todo medio de pago
+            P. unitario: $ 280 Ahorro: $910
+            REFRESCO PERA DE AGU 7GR
+            LIVEAN
+            $27.000 x KG
+            Vigencia: del 9 de octubre al 6 de enero
+            * 7 8 0 2 8 0 0 5 7 6 4 9 2 *
+            Destacado: LISTA 4 2026 EXP- P.REBAJADO Item: 286804
+            Categoria: 8468 - BEBIDAS DILUIBLES
+        """.trimIndent()
+
+        val parsedLivean = LiderShelfTagOcrParser.parse(liveanTag)
+        assertEquals("REFRESCO PERA DE AGU 7GR", parsedLivean.productName)
+        assertEquals(280, parsedLivean.currentPriceClp)
+        assertEquals(10, parsedLivean.promoMinQty)
+        assertEquals(1890, parsedLivean.promoBundlePriceClp)
+        assertEquals(910, parsedLivean.savingsClp)
+        assertEquals("7802800576492", parsedLivean.barcodeOrSku)
+
+        assertEquals(1890, PriceCalculationUtils.calculateLineTotalClp(10, 280, 10, 1890))
+        assertEquals(2450, PriceCalculationUtils.calculateLineTotalClp(12, 280, 10, 1890))
+    }
+
+    @Test
+    fun supportsMultiItemRequestsAndSevenDayBoughtExpiry() {
+        val now = 1_800_000_000_000L
+        val sixDaysMs = 6L * 24L * 60L * 60L * 1000L
+        val eightDaysMs = 8L * 24L * 60L * 60L * 1000L
+        val items = listOf(
+            RequestedShoppingItem("Yogurt Proteína", 4),
+            RequestedShoppingItem("Refresco Pera", 10)
+        )
+        val req = PurchaseRequestEntity(
+            requestId = 100L,
+            requesterUserId = "user_1",
+            requesterName = "Cinder",
+            requestedItemName = "4x Yogurt Proteína, 10x Refresco Pera",
+            quantity = 14,
+            status = RequestStatus.COMPRADA,
+            itemsJson = RequestItemsCodec.encode(items),
+            boughtAtMillis = now - sixDaysMs,
+            updatedAtMillis = now - sixDaysMs
+        )
+
+        assertEquals(2, req.parsedItems().size)
+        assertEquals("Yogurt Proteína", req.parsedItems()[0].name)
+        assertEquals(10, req.parsedItems()[1].quantity)
+        assertFalse(req.isExpired(now))
+
+        val expiredBought = req.copy(boughtAtMillis = now - eightDaysMs, updatedAtMillis = now - eightDaysMs)
+        assertTrue(expiredBought.isExpired(now))
+
+        val oldPending = req.copy(
+            status = RequestStatus.PENDIENTE,
+            boughtAtMillis = null,
+            updatedAtMillis = now - (15L * 24L * 60L * 60L * 1000L)
+        )
+        assertFalse(oldPending.isExpired(now))
     }
 }

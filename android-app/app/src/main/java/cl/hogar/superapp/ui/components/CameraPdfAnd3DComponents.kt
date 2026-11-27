@@ -24,9 +24,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -83,6 +84,7 @@ import kotlin.math.sin
 
 @Composable
 fun FixedLiveCameraScanner(
+    initialScanMode: String = "PRECIO",
     onScanResultText: (scanMode: String, rawOcrText: String, photoUri: Uri) -> Unit
 ) {
     val context = LocalContext.current
@@ -115,7 +117,7 @@ fun FixedLiveCameraScanner(
         return
     }
 
-    var scanMode by remember { mutableStateOf("PRECIO") }
+    var scanMode by remember(initialScanMode) { mutableStateOf(initialScanMode) }
     var isCapturing by remember { mutableStateOf(false) }
     val imageCapture = remember {
         ImageCapture.Builder()
@@ -124,13 +126,18 @@ fun FixedLiveCameraScanner(
     }
     val recognizer = remember { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = scanMode == "PRECIO", onClick = { scanMode = "PRECIO" }, label = { Text("Precio en Góndola") })
             FilterChip(selected = scanMode == "BOLETA", onClick = { scanMode = "BOLETA" }, label = { Text("Boleta Física") })
         }
 
-        Box(modifier = Modifier.fillMaxWidth().height(360.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -176,11 +183,7 @@ fun FixedLiveCameraScanner(
                                 recognizer.process(image)
                                     .addOnSuccessListener { visionText ->
                                         isCapturing = false
-                                        val text = if (scanMode == "BOLETA") {
-                                            ReceiptVisionTextReconstructor.reconstructLines(visionText)
-                                        } else {
-                                            visionText.text
-                                        }
+                                        val text = ReceiptVisionTextReconstructor.reconstructLines(visionText)
                                         onScanResultText(scanMode, text, uri)
                                     }
                                     .addOnFailureListener { isCapturing = false }
@@ -272,7 +275,15 @@ fun PdfReceiptImportAndReviewPanel(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var isMetaMinimized by remember { mutableStateOf(false) }
+    var isItemsMinimized by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         Button(
             onClick = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
             modifier = Modifier.fillMaxWidth()
@@ -281,55 +292,76 @@ fun PdfReceiptImportAndReviewPanel(
         }
         Text(statusText, style = MaterialTheme.typography.bodySmall)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = storeName, onValueChange = { storeName = it }, label = { Text("Tienda") }, modifier = Modifier.weight(1f))
-            OutlinedTextField(value = folioNumber, onValueChange = { folioNumber = it }, label = { Text("Folio") }, modifier = Modifier.weight(1f))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Datos de la Boleta (Tienda, Folio, Fecha)", fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = { isMetaMinimized = !isMetaMinimized }) {
+                Text(if (isMetaMinimized) "Mostrar" else "Minimizar")
+            }
         }
-        OutlinedTextField(
-            value = dateText,
-            onValueChange = { dateText = it },
-            label = { Text("Fecha (DD/MM/AAAA)") },
-            placeholder = { Text("Ej: 19/11/2026") },
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (!isMetaMinimized) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = storeName, onValueChange = { storeName = it }, label = { Text("Tienda") }, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = folioNumber, onValueChange = { folioNumber = it }, label = { Text("Folio") }, modifier = Modifier.weight(1f))
+            }
+            OutlinedTextField(
+                value = dateText,
+                onValueChange = { dateText = it },
+                label = { Text("Fecha (DD/MM/AAAA)") },
+                placeholder = { Text("Ej: 19/11/2026") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         if (editableItems.isNotEmpty()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().height(250.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                itemsIndexed(editableItems) { idx, item ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OutlinedTextField(
-                                value = item.description,
-                                onValueChange = { newDesc -> editableItems[idx] = item.copy(description = newDesc) },
-                                label = { Text("Producto #${idx + 1}") },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Productos Detectados (${editableItems.size})", fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { isItemsMinimized = !isItemsMinimized }) {
+                    Text(if (isItemsMinimized) "Mostrar" else "Minimizar")
+                }
+            }
+            if (!isItemsMinimized) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    editableItems.forEachIndexed { idx, item ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 OutlinedTextField(
-                                    value = item.quantity.toString(),
-                                    onValueChange = { v -> editableItems[idx] = item.copy(quantity = v.filter { it.isDigit() }.toIntOrNull() ?: 1) },
-                                    label = { Text("Cant.") },
-                                    modifier = Modifier.weight(0.7f)
+                                    value = item.description,
+                                    onValueChange = { newDesc -> editableItems[idx] = item.copy(description = newDesc) },
+                                    label = { Text("Producto #${idx + 1}") },
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                OutlinedTextField(
-                                    value = item.unitPriceClp.toString(),
-                                    onValueChange = { v -> editableItems[idx] = item.copy(unitPriceClp = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
-                                    label = { Text("Precio ($)") },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = { editableItems.removeAt(idx) }) {
-                                    Text("Quitar")
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(
+                                        value = item.quantity.toString(),
+                                        onValueChange = { v -> editableItems[idx] = item.copy(quantity = v.filter { it.isDigit() }.toIntOrNull() ?: 1) },
+                                        label = { Text("Cant.") },
+                                        modifier = Modifier.weight(0.7f)
+                                    )
+                                    OutlinedTextField(
+                                        value = item.unitPriceClp.toString(),
+                                        onValueChange = { v -> editableItems[idx] = item.copy(unitPriceClp = v.filter { it.isDigit() }.toIntOrNull() ?: 0) },
+                                        label = { Text("Precio ($)") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { editableItems.removeAt(idx) }) {
+                                        Text("Quitar")
+                                    }
                                 }
-                            }
-                            if (item.discountClp > 0) {
-                                Text(
-                                    text = "Descuento RF: -\$${item.discountClp}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                if (item.discountClp > 0) {
+                                    Text(
+                                        text = "Descuento RF: -\$${item.discountClp}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }
@@ -337,31 +369,35 @@ fun PdfReceiptImportAndReviewPanel(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(onClick = {
                 editableItems.add(EditableReceiptItem("Nuevo Ítem", 1, 0))
             }) { Text("+ Agregar Línea") }
 
             if (editableItems.isNotEmpty()) {
-                Button(onClick = {
-                    val normalizedDate = ReceiptDateUtils.normalizeDateText(dateText)
-                    onConfirmAndSaveReceipt(
-                        storeName,
-                        branchName,
-                        folioNumber,
-                        normalizedDate,
-                        globalDiscountClp,
-                        editableItems.toList()
-                    )
-                    editableItems.clear()
-                    branchName = ""
-                    globalDiscountClp = 0
-                    statusText = "Boleta guardada y enviada a sincronización con el servidor."
-                }) {
+                Button(
+                    onClick = {
+                        val normalizedDate = ReceiptDateUtils.normalizeDateText(dateText)
+                        onConfirmAndSaveReceipt(
+                            storeName,
+                            branchName,
+                            folioNumber,
+                            normalizedDate,
+                            globalDiscountClp,
+                            editableItems.toList()
+                        )
+                        editableItems.clear()
+                        branchName = ""
+                        globalDiscountClp = 0
+                        statusText = "Boleta guardada y enviada a sincronización con el servidor."
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
                     Text("Guardar y Subir al Servidor")
                 }
             }
         }
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
@@ -512,7 +548,13 @@ fun SafeClickableApartment3DCanvas(
             onDismissRequest = { selectedLocationDialog = null },
             title = { Text(loc.name) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text("Compartimentos: ${loc.subCompartment.ifBlank { "General" }}", style = MaterialTheme.typography.bodySmall)
                     Text("Tipo: ${loc.storageType}", style = MaterialTheme.typography.labelSmall)
                     Spacer(modifier = Modifier.height(4.dp))

@@ -61,6 +61,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.time.DateTimeException
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -316,6 +317,11 @@ object ReceiptDateUtils {
     }
 
     fun todayDdMmYyyy(today: LocalDate = LocalDate.now()): String = today.format(displayFormatter)
+
+    fun formatEpochMillis(millis: Long): String {
+        if (millis <= 0L) return ""
+        return Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate().format(displayFormatter)
+    }
 
     fun toEpochMillis(raw: String?, fallbackMillis: Long = 0L): Long {
         val parsed = parseReceiptDate(raw) ?: return fallbackMillis
@@ -721,11 +727,63 @@ object LiderReceiptOcrParser {
 // 2. PARSER CALIBRADO PARA FOTOS DE PRECIOS EN GÓNDOLA (4 FORMATOS LIDER)
 // =========================================================================
 
+object PriceCalculationUtils {
+    fun calculateLineTotalClp(
+        quantity: Int,
+        unitPriceClp: Int,
+        promoMinQty: Int?,
+        promoBundlePriceClp: Int?
+    ): Int {
+        val q = quantity.coerceAtLeast(0)
+        val u = unitPriceClp.coerceAtLeast(0)
+        if (q == 0) return 0
+        if (promoMinQty != null && promoMinQty > 1 && promoBundlePriceClp != null && promoBundlePriceClp > 0) {
+            val bundles = q / promoMinQty
+            val remainder = q % promoMinQty
+            return (bundles * promoBundlePriceClp) + (remainder * u)
+        }
+        return q * u
+    }
+
+    fun calculateLineSavingsClp(
+        quantity: Int,
+        unitPriceClp: Int,
+        normalUnitPriceClp: Int?,
+        promoMinQty: Int?,
+        promoBundlePriceClp: Int?
+    ): Int {
+        val q = quantity.coerceAtLeast(0)
+        if (q == 0) return 0
+        val regularUnit = maxOf(unitPriceClp, normalUnitPriceClp ?: unitPriceClp).coerceAtLeast(0)
+        val regularTotal = q * regularUnit
+        val actualTotal = calculateLineTotalClp(q, unitPriceClp, promoMinQty, promoBundlePriceClp)
+        return (regularTotal - actualTotal).coerceAtLeast(0)
+    }
+
+    fun formatOfferBadge(
+        unitPriceClp: Int,
+        normalPriceClp: Int?,
+        promoMinQty: Int?,
+        promoBundlePriceClp: Int?,
+        formatClp: (Int) -> String
+    ): String? {
+        if (promoMinQty != null && promoMinQty > 1 && promoBundlePriceClp != null && promoBundlePriceClp > 0) {
+            return "Promo ${promoMinQty}x${formatClp(promoBundlePriceClp)} · Suelto: ${formatClp(unitPriceClp)}"
+        }
+        if (normalPriceClp != null && normalPriceClp > unitPriceClp) {
+            return "Normal: ${formatClp(normalPriceClp)}"
+        }
+        return null
+    }
+}
+
 data class ParsedShelfPriceTag(
     val productName: String,
     val brand: String?,
     val currentPriceClp: Int,
     val normalPriceClp: Int?,
+    val promoMinQty: Int? = null,
+    val promoBundlePriceClp: Int? = null,
     val savingsClp: Int,
     val unitMeasurePriceText: String?, // Ej: "$763 por 100UN" o "$10.980 x KG"
     val barcodeOrSku: String?,
@@ -736,53 +794,126 @@ data class ParsedShelfPriceTag(
 object LiderShelfTagOcrParser {
 
     private val normalPriceRegex = Regex("""Normal:\s*\$?\s*(\d{1,3}(?:\.\d{3})*)""", RegexOption.IGNORE_CASE)
+    private val unitRegularPriceRegex = Regex(
+        """(?:P\.?\s*unitario|Precio\s*unitario|Unitario)\s*[:;.]?\s*[\$¢§S]?\s*(\d{1,3}(?:\.\d{3})*|\d{2,6})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val multiBuyPromoRegex = Regex(
+        """(?<![\$¢§\d.])(\d{1,2})\s*(?:[xX*]|por)\s*(?:[\$¢§S]\s*)?(\d{1,3}(?:\.\d{3})+|\d{3,6})(?!\s*(?:KG|GR|G\b|LT|L\b|ML|UN|CC))""",
+        RegexOption.IGNORE_CASE
+    )
     private val savingsRegex = Regex("""Ahorro:\s*\$?\s*(\d{1,3}(?:\.\d{3})*)""", RegexOption.IGNORE_CASE)
     private val unitMeasureRegex = Regex("""\$?\s*(\d{1,3}(?:\.\d{3})*)\s*(?:x|por)\s*(\d*\s*(?:KG|GR|G|L|LT|ML|UN|CC))""", RegexOption.IGNORE_CASE)
-    private val validityRegex = Regex("""Vigencia:\s*(.+)""", RegexOption.IGNORE_CASE)
+    private val validityRegex = Regex("""Vigencia:\s*(.+?)(?=\s+(?:Destacado|Categor[ií]a|Item)\b|$)""", RegexOption.IGNORE_CASE)
+    private val spacedAsteriskEanRegex = Regex("""\*\s*(\d(?:\s*\d){7,13})\s*\*""")
     private val eanOrSkuRegex = Regex("""\b(\d{8,13})\b""")
     private val anyPriceRegex = Regex("""\$\s*(\d{1,3}(?:\.\d{3})+|\d{3,6})""")
 
     /**
-     * Soporta los 4 formatos reales capturados en tus fotos:
+     * Soporta los 5 formatos reales capturados en Lider:
      * 1) Cartel promocional "THE NEW BLACK" (Precio gigante + Normal: $6.490 + Ahorro: $1.000 + $10.980 x KG + Vigencia)
      * 2) Cartel "Precio Rebajado" rojo/blanco ($4.750 / $4.690)
-     * 3) Fleje amarillo estándar ($2.290 + $763 por 100UN + SKU)
-     * 4) Etiqueta blanca/azul de refrigerados ($ 2.390)
+     * 3) Cartel "Precio Rebajado" condicional multi-compra (4x$2.390 + P. unitario: $690 + Ahorro: $370)
+     * 4) Fleje amarillo estándar ($2.290 + $763 por 100UN + SKU)
+     * 5) Etiqueta blanca/azul de refrigerados ($ 2.390)
      */
     fun parse(rawOcrText: String): ParsedShelfPriceTag {
         val lines = rawOcrText.lines().map { it.trim() }.filter { it.isNotBlank() }
 
         val normalPrice = normalPriceRegex.find(rawOcrText)?.let { parseClp(it.groupValues[1]) }
+        val unitRegularPrice = unitRegularPriceRegex.find(rawOcrText)?.let { parseClp(it.groupValues[1]) }
         val explicitSavings = savingsRegex.find(rawOcrText)?.let { parseClp(it.groupValues[1]) }
         val unitMeasureMatch = unitMeasureRegex.find(rawOcrText)
         val unitMeasureText = unitMeasureMatch?.value?.trim()
         val unitMeasureValue = unitMeasureMatch?.let { parseClp(it.groupValues[1]) }
         val validity = validityRegex.find(rawOcrText)?.groupValues?.get(1)?.trim()
-        val code = eanOrSkuRegex.find(rawOcrText)?.groupValues?.get(1)
 
-        // Excluir el precio normal, el monto de ahorro y el precio por KG/100UN para aislar el precio principal
+        val asteriskDigits = spacedAsteriskEanRegex.find(rawOcrText)
+            ?.groupValues?.get(1)?.filter { it.isDigit() }
+            ?.takeIf { it.length in 8..13 }
+        val code = asteriskDigits ?: eanOrSkuRegex.find(rawOcrText)?.groupValues?.get(1)
+
+        // Detectar oferta condicional tipo "4x$2.390" o "10x$1.890"
+        val multiBuyMatch = multiBuyPromoRegex.find(rawOcrText)
+        val detectedPromoQty = multiBuyMatch?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 2..99 }
+        val detectedPromoTotal = multiBuyMatch?.let { parseClp(it.groupValues[2]) }?.takeIf { it in 200..500000 }
+
+        // Excluir precios auxiliares para aislar un precio unitario único cuando NO es multibuy
         val candidatePrices = anyPriceRegex.findAll(rawOcrText)
             .map { parseClp(it.groupValues[1]) }
             .filter { it in 100..500000 }
-            .filter { it != normalPrice && it != explicitSavings && it != unitMeasureValue }
+            .filter { it != normalPrice && it != unitRegularPrice && it != explicitSavings && it != unitMeasureValue && it != detectedPromoTotal }
             .toList()
 
-        val mainPrice = candidatePrices.firstOrNull()
-            ?: if (normalPrice != null && explicitSavings != null) (normalPrice - explicitSavings).coerceAtLeast(0) else 0
+        val promoMinQty: Int?
+        val promoBundlePrice: Int?
+        val mainUnitPrice: Int
+        val resolvedNormalPrice: Int?
+
+        if (detectedPromoQty != null && detectedPromoTotal != null) {
+            promoMinQty = detectedPromoQty
+            promoBundlePrice = detectedPromoTotal
+            val regularUnit = unitRegularPrice
+                ?: normalPrice?.takeIf { it < detectedPromoTotal }
+                ?: candidatePrices.firstOrNull { it < detectedPromoTotal }
+                ?: if (explicitSavings != null && (detectedPromoTotal + explicitSavings) % detectedPromoQty == 0) {
+                    (detectedPromoTotal + explicitSavings) / detectedPromoQty
+                } else {
+                    (detectedPromoTotal + detectedPromoQty - 1) / detectedPromoQty
+                }
+            mainUnitPrice = regularUnit
+            resolvedNormalPrice = regularUnit
+        } else {
+            promoMinQty = null
+            promoBundlePrice = null
+            mainUnitPrice = unitRegularPrice
+                ?: candidatePrices.firstOrNull()
+                ?: if (normalPrice != null && explicitSavings != null) (normalPrice - explicitSavings).coerceAtLeast(0) else 0
+            resolvedNormalPrice = normalPrice
+        }
 
         val computedSavings = explicitSavings
-            ?: if (normalPrice != null && normalPrice > mainPrice) (normalPrice - mainPrice) else 0
+            ?: if (promoMinQty != null && promoBundlePrice != null) {
+                (mainUnitPrice * promoMinQty - promoBundlePrice).coerceAtLeast(0)
+            } else if (resolvedNormalPrice != null && resolvedNormalPrice > mainUnitPrice) {
+                resolvedNormalPrice - mainUnitPrice
+            } else {
+                0
+            }
 
         val isOffer = computedSavings > 0 ||
+            promoMinQty != null ||
             rawOcrText.contains("Precio Rebajado", ignoreCase = true) ||
             rawOcrText.contains("THE NEW BLACK", ignoreCase = true)
 
-        // Filtrar encabezados promocionales para detectar el nombre real del producto
-        val ignoredHeaders = listOf("THE NEW BLACK", "EL BLACK ES DE LIDER", "PRECIO REBAJADO", "PAGANDO CON TODO", "NORMAL:", "AHORRO:", "VIGENCIA:", "DESTACADO:", "CATEGORIA:")
+        // Filtrar encabezados promocionales y líneas de precio/medida para detectar el producto
+        val ignoredHeaders = listOf(
+            "THE NEW BLACK",
+            "EL BLACK ES DE LIDER",
+            "PRECIO REBAJADO",
+            "PAGANDO CON TODO",
+            "MEDIO DE PAGO",
+            "P. UNITARIO",
+            "P.UNITARIO",
+            "PRECIO UNITARIO",
+            "UNITARIO:",
+            "NORMAL:",
+            "AHORRO:",
+            "VIGENCIA:",
+            "DESTACADO:",
+            "CATEGORIA:",
+            "CATEGORÍA:",
+            "ITEM:"
+        )
         val descriptiveLines = lines.filter { line ->
             val upper = line.uppercase()
+            val isAuxRegexLine = multiBuyPromoRegex.matches(line) ||
+                unitMeasureRegex.matches(line) ||
+                unitRegularPriceRegex.containsMatchIn(line) ||
+                line.startsWith("*")
             line.any { it.isLetter() } &&
                 !line.contains("$") &&
+                !isAuxRegexLine &&
                 ignoredHeaders.none { upper.contains(it) } &&
                 line.length >= 4
         }
@@ -793,8 +924,10 @@ object LiderShelfTagOcrParser {
         return ParsedShelfPriceTag(
             productName = productName,
             brand = brandCandidate,
-            currentPriceClp = mainPrice,
-            normalPriceClp = normalPrice,
+            currentPriceClp = mainUnitPrice,
+            normalPriceClp = resolvedNormalPrice,
+            promoMinQty = promoMinQty,
+            promoBundlePriceClp = promoBundlePrice,
             savingsClp = computedSavings,
             unitMeasurePriceText = unitMeasureText,
             barcodeOrSku = code,

@@ -1,6 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "4.2.6",
-  "changelog": "Scroll en Servidor + mejoras OCR/Gastos",
-  "apkPath": "/api/v1/app/latest.apk?v=4.2.6-9"
+  "versionCode": 10,
+  "versionName": "4.3.0",
+  "changelog": "Lista+Calc, ofertas Xx$Y, historial, solicitudes y notif 1h",
+  "apkPath": "/api/v1/app/latest.apk?v=4.3.0-10"
 }

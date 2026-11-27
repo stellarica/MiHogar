@@ -20,6 +20,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 object SyncState {
     const val SYNCED = "SYNCED"
@@ -164,19 +166,32 @@ data class PriceRecordEntity(
     @PrimaryKey(autoGenerate = true) val recordId: Long = 0,
     val homeId: String = "depto_principal",
     val productId: Long,
+    val productName: String = "",
     val barcodeEan: String? = null,
     val storeName: String = "Lider",
     val capturedPriceClp: Int,
     val normalPriceClp: Int? = null,
+    val promoMinQty: Int? = null,
+    val promoBundlePriceClp: Int? = null,
     val savingsClp: Int = 0,
     val unitMeasurePriceText: String? = null,
     val isOffer: Boolean = false,
     val offerValidityText: String? = null,
     val photoUri: String? = null,
     val capturedByUserId: String = "user_1",
+    val recordedDateText: String = "",
     val recordedAtMillis: Long = System.currentTimeMillis(),
     val syncStatus: String = SyncState.PENDING_UPLOAD
 )
+
+data class PriceRecordWithProduct(
+    @Embedded val record: PriceRecordEntity,
+    @Relation(parentColumn = "productId", entityColumn = "productId")
+    val product: ProductEntity?
+) {
+    fun resolvedProductName(): String =
+        record.productName.ifBlank { product?.name ?: "Producto" }
+}
 
 // =========================================================================
 // 4. BOLETAS DE COMPRAS PASADAS (CALIBRADO CON BOLETAS LIDER) + PRIVACIDAD
@@ -310,8 +325,47 @@ data class InventoryDetailView(
 )
 
 // =========================================================================
-// 6. SOLICITUDES DE COMPRA MULTI-USUARIO (POR homeId)
+// 6. SOLICITUDES DE COMPRA MULTI-USUARIO Y LISTA EN TIEMPO REAL (POR homeId)
 // =========================================================================
+
+@Serializable
+data class RequestedShoppingItem(
+    val name: String,
+    val quantity: Int = 1
+)
+
+object RequestScope {
+    const val EVERYONE = "EVERYONE"
+    const val SELF = "SELF"
+}
+
+object RequestStatus {
+    const val PENDIENTE = "PENDIENTE"
+    const val COMPRADA = "COMPRADA"
+    const val APROBADA_LEGACY = "APROBADA"
+}
+
+object RequestItemsCodec {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun encode(items: List<RequestedShoppingItem>): String =
+        json.encodeToString(items)
+
+    fun decode(itemsJson: String, fallbackName: String, fallbackQty: Int): List<RequestedShoppingItem> {
+        val decoded = runCatching {
+            if (itemsJson.isBlank() || itemsJson == "[]") emptyList()
+            else json.decodeFromString<List<RequestedShoppingItem>>(itemsJson)
+        }.getOrDefault(emptyList()).filter { it.name.isNotBlank() }
+
+        return if (decoded.isNotEmpty()) {
+            decoded
+        } else if (fallbackName.isNotBlank()) {
+            listOf(RequestedShoppingItem(fallbackName.trim(), fallbackQty.coerceAtLeast(1)))
+        } else {
+            emptyList()
+        }
+    }
+}
 
 @Serializable
 @Entity(
@@ -329,9 +383,55 @@ data class PurchaseRequestEntity(
     val visibilityMode: String = VisibilityMode.PUBLIC,
     val apparentItemName: String? = null,
     val apparentPriceClp: Int? = null,
-    val status: String = "PENDIENTE",
+    val status: String = RequestStatus.PENDIENTE,
+    val targetScope: String = RequestScope.EVERYONE,
+    val itemsJson: String = "[]",
+    val boughtAtMillis: Long? = null,
+    val boughtByUserId: String? = null,
+    val boughtByName: String? = null,
+    val isDeleted: Boolean = false,
     val updatedAtMillis: Long = System.currentTimeMillis(),
     val syncStatus: String = SyncState.PENDING_UPLOAD
+) {
+    fun parsedItems(): List<RequestedShoppingItem> =
+        RequestItemsCodec.decode(itemsJson, requestedItemName, quantity)
+
+    fun resolvedScope(): String =
+        if (targetScope == RequestScope.SELF || visibilityMode == VisibilityMode.HIDDEN) {
+            RequestScope.SELF
+        } else {
+            RequestScope.EVERYONE
+        }
+
+    fun isBought(): Boolean =
+        status == RequestStatus.COMPRADA || status == RequestStatus.APROBADA_LEGACY
+
+    fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (isDeleted) return true
+        if (!isBought()) return false
+        val fulfilledAt = boughtAtMillis ?: updatedAtMillis
+        return (nowMillis - fulfilledAt) > 7L * 24L * 60L * 60L * 1000L
+    }
+}
+
+@Serializable
+@Entity(
+    tableName = "shopping_cart_items",
+    indices = [Index("homeId")]
+)
+data class ShoppingCartItemEntity(
+    @PrimaryKey(autoGenerate = true) val cartItemId: Long = 0,
+    val homeId: String = "depto_principal",
+    val productName: String,
+    val storeName: String = "Lider",
+    val quantity: Int = 1,
+    val unitPriceClp: Int,
+    val normalUnitPriceClp: Int? = null,
+    val promoMinQty: Int? = null,
+    val promoBundlePriceClp: Int? = null,
+    val barcodeEan: String? = null,
+    val isChecked: Boolean = false,
+    val addedAtMillis: Long = System.currentTimeMillis()
 )
 
 // =========================================================================
@@ -508,8 +608,15 @@ interface HogarDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPriceRecord(record: PriceRecordEntity): Long
 
+    @Query("SELECT * FROM price_records WHERE recordId = :recordId LIMIT 1")
+    suspend fun getPriceRecordById(recordId: Long): PriceRecordEntity?
+
     @Query("SELECT * FROM price_records WHERE homeId = :homeId ORDER BY recordedAtMillis DESC")
     fun observePriceRecordsForHome(homeId: String): Flow<List<PriceRecordEntity>>
+
+    @Transaction
+    @Query("SELECT * FROM price_records WHERE homeId = :homeId ORDER BY recordedAtMillis DESC")
+    fun observePriceRecordsWithProductForHome(homeId: String): Flow<List<PriceRecordWithProduct>>
 
     @Query("SELECT * FROM price_records WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
     suspend fun getPendingPriceRecords(homeId: String): List<PriceRecordEntity>
@@ -555,8 +662,33 @@ interface HogarDao {
     @Query("SELECT * FROM purchase_requests WHERE homeId = :homeId ORDER BY updatedAtMillis DESC")
     fun observeRequestsForHome(homeId: String): Flow<List<PurchaseRequestEntity>>
 
+    @Query("SELECT * FROM purchase_requests WHERE homeId = :homeId")
+    suspend fun getRequestsForHomeOnce(homeId: String): List<PurchaseRequestEntity>
+
     @Query("SELECT * FROM purchase_requests WHERE homeId = :homeId AND syncStatus = 'PENDING_UPLOAD'")
     suspend fun getPendingRequests(homeId: String): List<PurchaseRequestEntity>
+
+    @Query(
+        "DELETE FROM purchase_requests WHERE homeId = :homeId AND syncStatus = 'SYNCED' AND " +
+            "(isDeleted = 1 OR ((status = 'COMPRADA' OR status = 'APROBADA') AND COALESCE(boughtAtMillis, updatedAtMillis) < :cutoffMillis))"
+    )
+    suspend fun pruneExpiredRequests(homeId: String, cutoffMillis: Long)
+
+    // --- Lista de Compras en Tiempo Real ---
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCartItem(item: ShoppingCartItemEntity): Long
+
+    @Update
+    suspend fun updateCartItem(item: ShoppingCartItemEntity)
+
+    @Query("SELECT * FROM shopping_cart_items WHERE homeId = :homeId ORDER BY isChecked ASC, addedAtMillis DESC")
+    fun observeCartForHome(homeId: String): Flow<List<ShoppingCartItemEntity>>
+
+    @Query("DELETE FROM shopping_cart_items WHERE cartItemId = :cartItemId")
+    suspend fun deleteCartItem(cartItemId: Long)
+
+    @Query("DELETE FROM shopping_cart_items WHERE homeId = :homeId")
+    suspend fun clearCartForHome(homeId: String)
 
     // --- Marcar sincronizados tras respuesta exitosa del servidor ---
     @Query("UPDATE sectors SET syncStatus = 'SYNCED' WHERE homeId = :homeId")
@@ -590,9 +722,10 @@ interface HogarDao {
         PastPurchaseReceiptEntity::class,
         ReceiptItemEntity::class,
         InventoryItemEntity::class,
-        PurchaseRequestEntity::class
+        PurchaseRequestEntity::class,
+        ShoppingCartItemEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -608,6 +741,53 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE price_records ADD COLUMN productName TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE price_records ADD COLUMN promoMinQty INTEGER")
+                db.execSQL("ALTER TABLE price_records ADD COLUMN promoBundlePriceClp INTEGER")
+                db.execSQL("ALTER TABLE price_records ADD COLUMN recordedDateText TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "UPDATE price_records SET productName = COALESCE((SELECT name FROM products WHERE products.productId = price_records.productId), '') WHERE productName = ''"
+                )
+
+                db.execSQL("ALTER TABLE purchase_requests ADD COLUMN targetScope TEXT NOT NULL DEFAULT 'EVERYONE'")
+                db.execSQL("ALTER TABLE purchase_requests ADD COLUMN itemsJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE purchase_requests ADD COLUMN boughtAtMillis INTEGER")
+                db.execSQL("ALTER TABLE purchase_requests ADD COLUMN boughtByUserId TEXT")
+                db.execSQL("ALTER TABLE purchase_requests ADD COLUMN boughtByName TEXT")
+                db.execSQL("ALTER TABLE purchase_requests ADD COLUMN isDeleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE purchase_requests SET status = 'COMPRADA', boughtAtMillis = updatedAtMillis WHERE status = 'APROBADA'"
+                )
+                db.execSQL(
+                    "UPDATE purchase_requests SET targetScope = CASE WHEN visibilityMode = 'HIDDEN' THEN 'SELF' ELSE 'EVERYONE' END"
+                )
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS shopping_cart_items (
+                        cartItemId INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        homeId TEXT NOT NULL,
+                        productName TEXT NOT NULL,
+                        storeName TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        unitPriceClp INTEGER NOT NULL,
+                        normalUnitPriceClp INTEGER,
+                        promoMinQty INTEGER,
+                        promoBundlePriceClp INTEGER,
+                        barcodeEan TEXT,
+                        isChecked INTEGER NOT NULL,
+                        addedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_shopping_cart_items_homeId ON shopping_cart_items (homeId)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -615,7 +795,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "hogar_superapp_v3.db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance
